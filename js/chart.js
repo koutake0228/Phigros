@@ -208,9 +208,15 @@ export function normalizeChart(rawChart, meta = {}) {
     }
   }
 
+  const noteSpeed = Math.max(
+    0.2,
+    Math.min(4.0, Number(rawChart.noteSpeed ?? meta.noteSpeed ?? 1.0) || 1.0)
+  );
+
   return {
     bpm: Number(rawChart.bpm || meta.bpm || 120),
     offsetMs: Number(rawChart.offsetMs ?? meta.offsetMs ?? 0),
+    noteSpeed,
     judgeLines,
     totalNotes: allNotes.length,
     durationSec: Math.max(maxNoteEndTime + 2.0, 4.0),

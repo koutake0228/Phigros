@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b0d12'/%3E%3Crect x='6' y='14' width='20' height='4' fill='%235ec8ff'/%3E%3C/svg%3E" />
+  <title>Phigros Web Chart Editor (6 Lanes)</title>
+  <link rel="stylesheet" href="./css/editor.css" />
+</head>
+<body>
+  <header class="ed-toolbar">
+    <div class="ed-toolbar-group">
+      <a href="./index.html" class="ed-btn ed-btn-ghost">プレイ画面へ</a>
+      <button id="ed-btn-test" class="ed-btn ed-btn-ghost" type="button" title="譜面・音源・ジャケットをそのままプレイ画面へ渡して確認します">実機画面で確認 (AutoPlay)</button>
+      <input id="ed-file-input" type="file" multiple class="sr-only" />
+      <label for="ed-file-input" id="ed-btn-load" class="ed-btn ed-btn-secondary">.phi / 音源 / 画像読込</label>
+    </div>
+
+    <div class="ed-toolbar-group">
+      <button id="ed-btn-undo" class="ed-btn ed-btn-ghost" type="button" title="元に戻す (Ctrl+Z)">戻す</button>
+      <button id="ed-btn-redo" class="ed-btn ed-btn-ghost" type="button" title="やり直す (Ctrl+Y)">進む</button>
+      <button id="ed-btn-stop" class="ed-btn ed-btn-ghost" type="button" title="先頭へ">先頭</button>
+      <button id="ed-btn-play" class="ed-btn ed-btn-primary" type="button" title="再生/停止 (Space)">再生</button>
+    </div>
+
+    <div class="ed-toolbar-group">
+      <button id="ed-btn-export-phi" class="ed-btn ed-btn-accent" type="button">.phi 保存</button>
+      <button id="ed-btn-export-json" class="ed-btn ed-btn-ghost" type="button">JSON 保存</button>
+    </div>
+  </header>
+
+  <div class="ed-subbar">
+    <div class="ed-tool-strip" id="ed-tools">
+      <button type="button" class="ed-tool active" data-tool="tap">1. Tap</button>
+      <button type="button" class="ed-tool" data-tool="drag">2. Drag</button>
+      <button type="button" class="ed-tool" data-tool="flick">3. Flick</button>
+      <button type="button" class="ed-tool" data-tool="hold">4. Hold</button>
+      <button type="button" class="ed-tool" data-tool="erase">5. 削除</button>
+    </div>
+
+    <div class="ed-quick-controls">
+      <label class="ed-inline-field">
+        <span>横スナップ</span>
+        <select id="ed-lane-snap">
+          <option value="1">1 (6レーン)</option>
+          <option value="0.5" selected>0.5 (半レーン)</option>
+          <option value="0.25">0.25 (1/4レーン)</option>
+        </select>
+      </label>
+      <label class="ed-inline-field">
+        <span>拍スナップ</span>
+        <select id="ed-snap">
+          <option value="4">4分 (1拍)</option>
+          <option value="8">8分 (1/2拍)</option>
+          <option value="12">12分 (3連)</option>
+          <option value="16" selected>16分 (1/4拍)</option>
+          <option value="24">24分 (6連)</option>
+          <option value="32">32分 (1/8拍)</option>
+        </select>
+      </label>
+      <label class="ed-inline-field">
+        <span>速度</span>
+        <select id="ed-rate">
+          <option value="0.5">0.5x</option>
+          <option value="0.75">0.75x</option>
+          <option value="1" selected>1.0x</option>
+        </select>
+      </label>
+      <button id="ed-btn-metro" class="ed-btn ed-btn-ghost" type="button">クリック: OFF</button>
+    </div>
+  </div>
+
+  <main class="ed-main">
+    <aside class="ed-sidebar">
+      <section class="ed-card">
+        <p class="ed-card-title">読み込み済みアセット</p>
+        <div class="ed-asset-row">
+          <div id="ed-jacket-box" class="ed-jacket-thumb"><span>NO JACKET</span></div>
+          <div class="ed-asset-info">
+            <div class="ed-status-row">
+              <span>画像</span>
+              <strong id="ed-jacket-status" class="warn">未読込</strong>
+            </div>
+            <button id="ed-btn-clear-jacket" class="ed-mini-clear hidden" type="button">画像を解除</button>
+          </div>
+        </div>
+        <div class="ed-status-row">
+          <span>音源 / 長さ</span>
+          <strong id="ed-audio-status" class="warn">未読込（無音）</strong>
+        </div>
+        <button id="ed-btn-clear-audio" class="ed-mini-clear hidden" type="button">音源を解除</button>
+        <p class="ed-note-hint">対応: .phi / .json / 音源(.mp3 .m4a .wav) / 画像(.png .jpg .webp)（ドラッグ＆ドロップ対応）</p>
+      </section>
+
+      <section class="ed-card">
+        <p class="ed-card-title">楽曲・譜面設定（6レーン / 判定線 y=0.78）</p>
+        <div class="ed-field">
+          <label for="ed-title">曲名</label>
+          <input id="ed-title" type="text" value="New Chart" />
+        </div>
+        <div class="ed-field">
+          <label for="ed-composer">作曲</label>
+          <input id="ed-composer" type="text" value="Unknown" />
+        </div>
+        <div class="ed-field">
+          <label for="ed-difficulty">難易度</label>
+          <input id="ed-difficulty" type="text" value="IN Lv.12" />
+        </div>
+        <div class="ed-field">
+          <label for="ed-bpm">BPM</label>
+          <input id="ed-bpm" type="number" min="20" max="400" step="0.1" value="128" />
+        </div>
+        <div class="ed-field">
+          <label for="ed-offset">オフセット (ms)</label>
+          <input id="ed-offset" type="number" min="-2000" max="2000" step="1" value="0" />
+        </div>
+        <div class="ed-field">
+          <label for="ed-note-speed">ノーツ速度 (<span id="ed-note-speed-val">1.0</span>x)</label>
+          <input id="ed-note-speed" type="range" min="0.5" max="3.0" step="0.1" value="1.0" />
+        </div>
+        <div class="ed-field">
+          <label for="ed-measures">小節数（音源時は自動）</label>
+          <input id="ed-measures" type="number" min="4" max="300" step="1" value="16" />
+        </div>
+        <div class="ed-field">
+          <label for="ed-zoom">拡大 (<span id="ed-zoom-val">104</span>px)</label>
+          <input id="ed-zoom" type="range" min="48" max="220" step="8" value="104" />
+        </div>
+      </section>
+
+      <section class="ed-card">
+        <div class="ed-status-row">
+          <span>ノーツ数</span>
+          <strong id="ed-note-count">0</strong>
+        </div>
+        <div class="ed-status-row">
+          <span>現在位置</span>
+          <strong id="ed-time-pos">1小節 1.0拍 (0.00s)</strong>
+        </div>
+        <div id="ed-msg" class="ed-msg hidden"></div>
+        <button id="ed-btn-clear" class="ed-btn ed-btn-danger" type="button">全ノーツ消去</button>
+      </section>
+
+      <section class="ed-card">
+        <p class="ed-note-hint">
+          クリックで配置・同種再クリックで削除・別種クリックで置換（.5 / .25 レーン配置対応）。<br />
+          Hold は上ドラッグで作成、上端ドラッグで長さ変更。<br />
+          右クリック削除 / Shift+ホイールで拡大縮小。
+        </p>
+      </section>
+    </aside>
+
+    <section class="ed-stage">
+      <canvas id="editor-canvas"></canvas>
+      <canvas id="ed-minimap" title="クリックまたはドラッグで移動"></canvas>
+    </section>
+  </main>
+
+  <script type="module" src="./js/editor.js"></script>
+</body>
+</html>

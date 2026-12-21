@@ -73,6 +73,7 @@ export function packPhi({
       charter: meta.charter || 'Unknown',
       difficulty: meta.difficulty || 'IN Lv.12',
       offsetMs: Number(meta.offsetMs) || 0,
+      noteSpeed: Number(meta.noteSpeed ?? chart.noteSpeed ?? 1.0) || 1.0,
     },
     chart,
     assets,
@@ -204,6 +205,8 @@ function sniffImageMime(bytes) {
   if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
   // JPEG
   if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  // GIF
+  if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x38) return 'image/gif';
   // WEBP (RIFF....WEBP)
   if (
     bytes.byteLength >= 12 &&
@@ -232,15 +235,25 @@ export function detectAndParseBuffer(arrayBuffer, fileName = '', fileType = '') 
     return unpackPhi(bytes);
   }
 
-  // 2. JSON (.phi JSON or standalone chart JSON)
+  // 2. JSON (.phi JSON, standalone chart JSON, or external Phigros judgeLineList JSON)
   let firstNonWs = 0;
+  // Skip UTF-8 BOM if present
+  if (
+    bytes.byteLength >= 3 &&
+    bytes[0] === 0xef &&
+    bytes[1] === 0xbb &&
+    bytes[2] === 0xbf
+  ) {
+    firstNonWs = 3;
+  }
   while (firstNonWs < bytes.byteLength && bytes[firstNonWs] <= 0x20) {
     firstNonWs++;
   }
   if (firstNonWs < bytes.byteLength && bytes[firstNonWs] === 0x7b) {
     let parsed;
     try {
-      parsed = JSON.parse(decoder.decode(bytes));
+      const jsonSlice = firstNonWs === 3 || bytes[0] === 0xef ? bytes.subarray(3) : bytes;
+      parsed = JSON.parse(decoder.decode(jsonSlice));
     } catch {
       parsed = null;
     }
@@ -269,35 +282,184 @@ export function detectAndParseBuffer(arrayBuffer, fileName = '', fileType = '') 
           name: fileName,
         };
       }
+      if (Array.isArray(parsed.judgeLineList)) {
+        return {
+          kind: 'chart',
+          meta: parsed.meta || {},
+          chart: convertOfficialPhigrosChart(parsed),
+          name: fileName,
+        };
+      }
     }
   }
 
-  // 3. Audio by magic bytes or MIME fallback
-  const audioMime = sniffAudioMime(bytes) || (fileType.startsWith('audio/') ? fileType : null);
-  if (audioMime) {
-    return {
-      kind: 'audio',
-      bytes: bytes.slice(),
-      mime: audioMime,
-      name: fileName || 'audio',
-    };
-  }
-
-  // 4. Image by magic bytes or MIME fallback
-  const imageMime = sniffImageMime(bytes) || (fileType.startsWith('image/') ? fileType : null);
-  if (imageMime) {
+  // 3. Image by magic bytes (checked before audio to avoid RIFF confusion)
+  const magicImageMime = sniffImageMime(bytes);
+  if (magicImageMime) {
     return {
       kind: 'jacket',
       bytes: bytes.slice(),
-      mime: imageMime,
+      mime: magicImageMime,
       name: fileName || 'jacket',
     };
   }
 
-  throw new Error(`未対応のファイル形式です (${fileName || '不明'})。.phi / JSON譜面 / 音声(MP3・M4A等) / 画像を指定してください。`);
+  // 4. Audio by magic bytes
+  const magicAudioMime = sniffAudioMime(bytes);
+  if (magicAudioMime) {
+    return {
+      kind: 'audio',
+      bytes: bytes.slice(),
+      mime: magicAudioMime,
+      name: fileName || 'audio',
+    };
+  }
+
+  // 5. MIME fallback
+  if (fileType.startsWith('image/')) {
+    return {
+      kind: 'jacket',
+      bytes: bytes.slice(),
+      mime: fileType,
+      name: fileName || 'jacket',
+    };
+  }
+  if (fileType.startsWith('audio/')) {
+    return {
+      kind: 'audio',
+      bytes: bytes.slice(),
+      mime: fileType,
+      name: fileName || 'audio',
+    };
+  }
+
+  // 6. Extension fallback
+  const ext = (fileName.split('.').pop() || '').toLowerCase();
+  const extImageMap = {
+    png: 'image/png',
+    jpg: 'image/jpeg',
+    jpeg: 'image/jpeg',
+    webp: 'image/webp',
+    gif: 'image/gif',
+    avif: 'image/avif',
+  };
+  if (extImageMap[ext]) {
+    return {
+      kind: 'jacket',
+      bytes: bytes.slice(),
+      mime: extImageMap[ext],
+      name: fileName || 'jacket',
+    };
+  }
+
+  const extAudioMap = {
+    mp3: 'audio/mpeg',
+    m4a: 'audio/mp4',
+    aac: 'audio/aac',
+    wav: 'audio/wav',
+    ogg: 'audio/ogg',
+    opus: 'audio/opus',
+    flac: 'audio/flac',
+    mp4: 'audio/mp4',
+    webm: 'audio/webm',
+  };
+  if (extAudioMap[ext]) {
+    return {
+      kind: 'audio',
+      bytes: bytes.slice(),
+      mime: extAudioMap[ext],
+      name: fileName || 'audio',
+    };
+  }
+
+  throw new Error(
+    `未対応のファイル形式です (${fileName || '不明'})。対応: .phi / .json / 音源(.mp3, .m4a, .wav) / 画像(.png, .jpg, .webp)`
+  );
+}
+
+function convertOfficialPhigrosChart(raw) {
+  const typeMap = { 1: 'tap', 2: 'drag', 3: 'hold', 4: 'flick' };
+  const firstBpm = Number(raw.judgeLineList?.[0]?.bpm) || 120;
+  const judgeLines = (raw.judgeLineList || []).map((line) => {
+    const bpm = Number(line.bpm) || firstBpm;
+    const unitSec = 1.875 / bpm; // Phigros official chart time unit = 1/32 beat
+
+    const convertNotes = (arr, above) =>
+      (arr || []).map((n) => {
+        const type = typeMap[Number(n.type)] || 'tap';
+        const out = {
+          type,
+          time: Number(n.time || 0) * unitSec,
+          positionX: Math.max(-0.45, Math.min(0.45, Number(n.positionX || 0) * 0.05625)),
+          above,
+          speed: Number(n.speed ?? 1.0),
+        };
+        if (type === 'hold') {
+          out.holdDuration = Math.max(0.05, Number(n.holdTime || 0) * unitSec);
+        }
+        return out;
+      });
+
+    const moveEvents = (line.judgeLineMoveEvents || []).map((ev) => ({
+      startTime: Number(ev.startTime || 0) * unitSec,
+      endTime: Number(ev.endTime || 0) * unitSec,
+      startX: Number(ev.start ?? 0.5),
+      endX: Number(ev.end ?? 0.5),
+      startY: 1 - Number(ev.start2 ?? 0.22),
+      endY: 1 - Number(ev.end2 ?? 0.22),
+      easing: 'linear',
+    }));
+
+    const rotateEvents = (line.judgeLineRotateEvents || []).map((ev) => ({
+      startTime: Number(ev.startTime || 0) * unitSec,
+      endTime: Number(ev.endTime || 0) * unitSec,
+      start: -Number(ev.start || 0),
+      end: -Number(ev.end || 0),
+      easing: 'linear',
+    }));
+
+    const alphaEvents = (line.judgeLineDisappearEvents || []).map((ev) => ({
+      startTime: Number(ev.startTime || 0) * unitSec,
+      endTime: Number(ev.endTime || 0) * unitSec,
+      start: Number(ev.start ?? 1),
+      end: Number(ev.end ?? 1),
+      easing: 'linear',
+    }));
+
+    const speedEvents = (line.speedEvents || []).map((ev) => ({
+      startTime: Number(ev.startTime || 0) * unitSec,
+      endTime: Number(ev.endTime || 0) * unitSec,
+      value: Number(ev.value ?? 1.0),
+    }));
+
+    return {
+      moveEvents: moveEvents.length > 0 ? moveEvents : [{ startTime: 0, endTime: 1, startX: 0.5, endX: 0.5, startY: 0.78, endY: 0.78 }],
+      rotateEvents,
+      alphaEvents,
+      speedEvents,
+      notes: [...convertNotes(line.notesAbove, true), ...convertNotes(line.notesBelow, false)],
+    };
+  });
+
+  return {
+    bpm: firstBpm,
+    offsetMs: Math.round((Number(raw.offset) || 0) * 1000),
+    noteSpeed: 1.0,
+    judgeLines,
+  };
 }
 
 export async function detectAndParseFile(file) {
-  const buffer = await file.arrayBuffer();
+  let buffer;
+  if (typeof file.arrayBuffer === 'function') {
+    buffer = await file.arrayBuffer();
+  } else {
+    buffer = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error('ファイルの読み込みに失敗しました。'));
+      reader.readAsArrayBuffer(file);
+    });
+  }
   return detectAndParseBuffer(buffer, file.name || '', file.type || '');
 }

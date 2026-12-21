@@ -1,0 +1,9 @@
+{
+  "name": "Phigros Web Prototype",
+  "short_name": "PhigrosWeb",
+  "start_url": "./index.html",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#0b0d12",
+  "theme_color": "#0b0d12"
+}

@@ -7,9 +7,22 @@ export class Renderer {
     this.dpr = 1;
     this.width = 0;
     this.height = 0;
+    this.logicalW = 800;
+    this.logicalH = 450;
+    this.forceLandscape = true;
+    this.rotated = false;
     this.playfield = { x: 0, y: 0, w: 800, h: 450 };
     this.jacketImg = null;
     this.resize();
+  }
+
+  setForceLandscape(enabled) {
+    this.forceLandscape = Boolean(enabled);
+    this.resize();
+  }
+
+  isRotated() {
+    return this.rotated;
   }
 
   setJacketImage(img) {
@@ -18,30 +31,29 @@ export class Renderer {
 
   resize() {
     this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-    this.width = window.innerWidth;
-    this.height = window.innerHeight;
+    const vv = window.visualViewport;
+    this.width = Math.max(1, Math.round(vv ? vv.width : window.innerWidth));
+    this.height = Math.max(1, Math.round(vv ? vv.height : window.innerHeight));
     this.canvas.width = Math.max(1, Math.floor(this.width * this.dpr));
     this.canvas.height = Math.max(1, Math.floor(this.height * this.dpr));
     this.canvas.style.width = `${this.width}px`;
     this.canvas.style.height = `${this.height}px`;
 
-    // Keep playfield proportional across desktop 16:9 and mobile portrait/landscape
+    this.rotated = this.forceLandscape && this.width < this.height;
+    this.logicalW = this.rotated ? this.height : this.width;
+    this.logicalH = this.rotated ? this.width : this.height;
+
     const aspect = 16 / 9;
-    let pw = this.width;
+    let pw = this.logicalW;
     let ph = pw / aspect;
-    if (ph > this.height * 0.92) {
-      ph = this.height * 0.92;
+    if (ph > this.logicalH) {
+      ph = this.logicalH;
       pw = ph * aspect;
-    }
-    if (this.width < this.height) {
-      // Portrait smartphone: use full width with comfortable height
-      pw = this.width * 0.96;
-      ph = Math.min(this.height * 0.78, pw * 1.15);
     }
 
     this.playfield = {
-      x: (this.width - pw) * 0.5,
-      y: (this.height - ph) * 0.5,
+      x: (this.logicalW - pw) * 0.5,
+      y: (this.logicalH - ph) * 0.5,
       w: pw,
       h: ph,
     };
@@ -51,9 +63,11 @@ export class Renderer {
     const rect = this.canvas.getBoundingClientRect();
     const cx = clientX - rect.left;
     const cy = clientY - rect.top;
+    const lx = this.rotated ? cy : cx;
+    const ly = this.rotated ? this.width - cx : cy;
     return {
-      x: (cx - this.playfield.x) / this.playfield.w,
-      y: (cy - this.playfield.y) / this.playfield.h,
+      x: (lx - this.playfield.x) / this.playfield.w,
+      y: (ly - this.playfield.y) / this.playfield.h,
     };
   }
 
@@ -64,6 +78,7 @@ export class Renderer {
     chartTime,
     totalDuration,
     noteSpeed = 1.0,
+    noteSize = 1.0,
     autoPlay = false,
     silentMode = false,
     meta = {},
@@ -71,24 +86,31 @@ export class Renderer {
   }) {
     const ctx = this.ctx;
     ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
+    if (this.rotated) {
+      ctx.translate(this.width, 0);
+      ctx.rotate(Math.PI / 2);
+    }
+
+    const lw = this.logicalW;
+    const lh = this.logicalH;
 
     // 1. Background
     ctx.fillStyle = COLORS.bg;
-    ctx.fillRect(0, 0, this.width, this.height);
+    ctx.fillRect(0, 0, lw, lh);
 
     if (this.jacketImg) {
       ctx.save();
       ctx.globalAlpha = 0.14;
       const scale = Math.max(
-        this.width / this.jacketImg.width,
-        this.height / this.jacketImg.height
+        lw / this.jacketImg.width,
+        lh / this.jacketImg.height
       );
       const iw = this.jacketImg.width * scale;
       const ih = this.jacketImg.height * scale;
       ctx.drawImage(
         this.jacketImg,
-        (this.width - iw) * 0.5,
-        (this.height - ih) * 0.5,
+        (lw - iw) * 0.5,
+        (lh - ih) * 0.5,
         iw,
         ih
       );
@@ -97,17 +119,17 @@ export class Renderer {
 
     // Subtle radial vignette
     const grad = ctx.createRadialGradient(
-      this.width * 0.5,
-      this.height * 0.5,
-      Math.min(this.width, this.height) * 0.15,
-      this.width * 0.5,
-      this.height * 0.5,
-      Math.max(this.width, this.height) * 0.75
+      lw * 0.5,
+      lh * 0.5,
+      Math.min(lw, lh) * 0.15,
+      lw * 0.5,
+      lh * 0.5,
+      Math.max(lw, lh) * 0.75
     );
     grad.addColorStop(0, 'rgba(11, 13, 18, 0.1)');
     grad.addColorStop(1, 'rgba(7, 9, 13, 0.75)');
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, this.width, this.height);
+    ctx.fillRect(0, 0, lw, lh);
 
     // 2. Playfield subtle frame
     const pf = this.playfield;
@@ -116,8 +138,9 @@ export class Renderer {
     ctx.strokeRect(pf.x, pf.y, pf.w, pf.h);
 
     const speedPx = pf.h * BASE_NOTE_SPEED * noteSpeed;
-    const noteW = Math.max(36, pf.w * 0.088);
-    const noteH = Math.max(7, noteW * 0.13);
+    const sizeScale = Math.max(0.5, Math.min(2.0, Number(noteSize) || 1.0));
+    const noteW = Math.max(28, pf.w * 0.118 * sizeScale);
+    const noteH = Math.max(6, noteW * 0.115);
 
     // 3. Judge lines & Notes
     const lineColor = judgeState.allPerfect
@@ -144,7 +167,7 @@ export class Renderer {
         ctx.globalAlpha = ls.alpha;
         ctx.strokeStyle = lineColor;
         ctx.lineWidth = 2.5;
-        const lineLen = Math.max(this.width, this.height) * 2.2;
+        const lineLen = Math.max(lw, lh) * 2.2;
         ctx.beginPath();
         ctx.moveTo(-lineLen, 0);
         ctx.lineTo(lineLen, 0);
@@ -175,33 +198,26 @@ export class Renderer {
           const bodyH = Math.abs(yTail - yHead);
 
           if (bodyH > 0.5) {
+            const bw = noteW * 0.88;
+            const bx = nx - bw * 0.5;
             ctx.fillStyle = COLORS.holdBody;
-            ctx.fillRect(nx - noteW * 0.42, topY, noteW * 0.84, bodyH);
+            ctx.fillRect(bx, topY, bw, bodyH);
+
+            // Crisp Phigros-style side edge rails & tail cap
+            ctx.fillStyle = COLORS.holdRail;
+            ctx.fillRect(bx, topY, 1.5, bodyH);
+            ctx.fillRect(bx + bw - 1.5, topY, 1.5, bodyH);
+            ctx.fillRect(bx, yTail - 1.5, bw, 3);
           }
 
           if (st.status !== 'holding') {
-            this._drawNoteCap(ctx, nx, yHead, noteW, noteH, COLORS.hold, note.isMulti, false);
+            this._drawNoteCap(ctx, nx, yHead, noteW, noteH, 'hold', note.isMulti);
           }
         } else {
           const dist = (note.hitFloorPos - ls.floorPos) * note.speed * speedPx;
           if (dist < -pf.h * 0.2 || dist > pf.h * 1.4) continue;
           const ny = dir * dist;
-          const color =
-            note.type === 'drag'
-              ? COLORS.drag
-              : note.type === 'flick'
-                ? COLORS.flick
-                : COLORS.tap;
-          this._drawNoteCap(
-            ctx,
-            nx,
-            ny,
-            noteW,
-            noteH,
-            color,
-            note.isMulti,
-            note.type === 'flick'
-          );
+          this._drawNoteCap(ctx, nx, ny, noteW, noteH, note.type, note.isMulti);
         }
       }
 
@@ -232,10 +248,10 @@ export class Renderer {
       ctx.lineWidth = 2;
       ctx.strokeRect(-size * 0.5, -size * 0.5, size, size);
 
-      const sparkR = size * (0.65 + t * 0.5);
+      const sparkR = size * (0.65 + t * 0.58);
       ctx.fillStyle = color;
-      for (let s = 0; s < 4; s++) {
-        const a = (s * Math.PI) / 2 + Math.PI / 4;
+      for (let s = 0; s < 6; s++) {
+        const a = (s * Math.PI) / 3 + t * 0.25;
         const sx = Math.cos(a) * sparkR;
         const sy = Math.sin(a) * sparkR;
         ctx.fillRect(sx - 2, sy - 2, 4, 4);
@@ -256,33 +272,66 @@ export class Renderer {
     }
   }
 
-  _drawNoteCap(ctx, x, y, w, h, color, isMulti, isFlick) {
-    ctx.save();
-    ctx.fillStyle = color;
-    ctx.fillRect(x - w * 0.5, y - h * 0.5, w, h);
+  _drawNoteCap(ctx, x, y, w, h, type, isMulti) {
+    const isDrag = type === 'drag';
+    const isFlick = type === 'flick';
+    const drawH = isDrag ? h * 0.78 : h;
+    const baseColor = isDrag
+      ? COLORS.drag
+      : isFlick
+        ? COLORS.flick
+        : COLORS.tap;
+    const coreColor = isDrag
+      ? COLORS.dragCore
+      : isFlick
+        ? COLORS.flickCore
+        : COLORS.tapCore;
 
-    if (isFlick) {
-      // Crisp center chevron bar for Flick
-      ctx.fillStyle = '#ffffff';
-      ctx.fillRect(x - w * 0.25, y - h * 0.25, w * 0.5, h * 0.5);
-    }
+    ctx.save();
 
     if (isMulti) {
       ctx.strokeStyle = COLORS.multiBorder;
       ctx.lineWidth = 2;
-      ctx.strokeRect(x - w * 0.5 - 1, y - h * 0.5 - 1, w + 2, h + 2);
+      ctx.strokeRect(x - w * 0.5 - 2, y - drawH * 0.5 - 2, w + 4, drawH + 4);
     }
+
+    // Dark contrast frame + main Phigros bar
+    ctx.fillStyle = '#090b10';
+    ctx.fillRect(x - w * 0.5 - 0.5, y - drawH * 0.5 - 0.5, w + 1, drawH + 1);
+
+    ctx.fillStyle = baseColor;
+    ctx.fillRect(x - w * 0.5, y - drawH * 0.5, w, drawH);
+
+    // Crisp inner highlight stripe
+    ctx.fillStyle = coreColor;
+    ctx.fillRect(x - w * 0.44, y - drawH * 0.16, w * 0.88, Math.max(1.5, drawH * 0.32));
+
+    if (isFlick) {
+      // Phigros-style crisp center diamond notch
+      const ds = drawH * 0.52;
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(x, y - ds);
+      ctx.lineTo(x + ds * 1.35, y);
+      ctx.lineTo(x, y + ds);
+      ctx.lineTo(x - ds * 1.35, y);
+      ctx.closePath();
+      ctx.fill();
+    }
+
     ctx.restore();
   }
 
   _drawHUD(ctx, { judgeState, chartTime, totalDuration, autoPlay, silentMode, meta }) {
+    const lw = this.logicalW;
+    const lh = this.logicalH;
     const progress = totalDuration > 0 ? Math.max(0, Math.min(1, chartTime / totalDuration)) : 0;
 
     // Top progress bar
     ctx.fillStyle = 'rgba(255, 255, 255, 0.1)';
-    ctx.fillRect(0, 0, this.width, 3);
+    ctx.fillRect(0, 0, lw, 3);
     ctx.fillStyle = COLORS.lineFC;
-    ctx.fillRect(0, 0, this.width * progress, 3);
+    ctx.fillRect(0, 0, lw * progress, 3);
 
     // Score top-right
     const scoreStr = String(judgeState.score).padStart(7, '0');
@@ -290,7 +339,7 @@ export class Renderer {
     ctx.font = '600 22px "Segoe UI", system-ui, sans-serif';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'top';
-    ctx.fillText(scoreStr, this.width - 20, 16);
+    ctx.fillText(scoreStr, lw - 20, 16);
 
     // Badges under score
     const badges = [];
@@ -299,7 +348,7 @@ export class Renderer {
     if (badges.length > 0) {
       ctx.fillStyle = COLORS.textMuted;
       ctx.font = '600 11px "Segoe UI", system-ui, sans-serif';
-      ctx.fillText(badges.join(' / '), this.width - 20, 44);
+      ctx.fillText(badges.join(' / '), lw - 20, 44);
     }
 
     // Center Combo
@@ -307,11 +356,35 @@ export class Renderer {
       ctx.textAlign = 'center';
       ctx.fillStyle = COLORS.text;
       ctx.font = '700 32px "Segoe UI", system-ui, sans-serif';
-      ctx.fillText(String(judgeState.combo), this.width * 0.5, 16);
+      ctx.fillText(String(judgeState.combo), lw * 0.5, 16);
 
       ctx.fillStyle = COLORS.textMuted;
       ctx.font = '600 10px "Segoe UI", system-ui, sans-serif';
-      ctx.fillText('COMBO', this.width * 0.5, 52);
+      ctx.fillText('COMBO', lw * 0.5, 52);
+    }
+
+    // Judgement text feedback below combo
+    if (judgeState.lastJudgement) {
+      const fb = judgeState.lastJudgement;
+      const alpha = Math.max(0, 1 - fb.age / fb.duration);
+      const fbColor =
+        fb.result === 'perfect'
+          ? COLORS.perfect
+          : fb.result === 'good'
+            ? COLORS.good
+            : COLORS.bad;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.textAlign = 'center';
+      ctx.fillStyle = fbColor;
+      ctx.font = '700 13px "Segoe UI", system-ui, sans-serif';
+      ctx.fillText(fb.text, lw * 0.5, 70);
+      if (fb.timing) {
+        ctx.fillStyle = COLORS.textMuted;
+        ctx.font = '600 10px "Segoe UI", system-ui, sans-serif';
+        ctx.fillText(fb.timing, lw * 0.5, 86);
+      }
+      ctx.restore();
     }
 
     // Bottom info
@@ -319,8 +392,8 @@ export class Renderer {
     ctx.font = '500 12px "Segoe UI", system-ui, sans-serif';
     ctx.fillStyle = 'rgba(238, 241, 246, 0.65)';
     ctx.textAlign = 'left';
-    ctx.fillText(meta.title || 'Untitled', 18, this.height - 14);
+    ctx.fillText(meta.title || 'Untitled', 18, lh - 14);
     ctx.textAlign = 'right';
-    ctx.fillText(meta.difficulty || 'IN', this.width - 18, this.height - 14);
+    ctx.fillText(meta.difficulty || 'IN', lw - 18, lh - 14);
   }
 }

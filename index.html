@@ -4,7 +4,10 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b0d12'/%3E%3Crect x='6' y='14' width='20' height='4' fill='%235ec8ff'/%3E%3C/svg%3E" />
   <title>Phigros Web Prototype</title>
   <link rel="stylesheet" href="./css/style.css" />
 </head>
@@ -42,13 +45,13 @@
       </div>
 
       <div id="drop-zone" class="drop-zone">
-        <input id="file-input" type="file" multiple class="file-input-hidden" />
-        <button id="btn-pick-files" class="btn btn-secondary" type="button">
+        <input id="file-input" type="file" multiple class="sr-only" />
+        <label for="file-input" id="btn-pick-files" class="btn btn-secondary">
           .phi / 譜面 / 音源 / 画像 を読み込む
-        </button>
+        </label>
         <p class="hint">
-          PCはドラッグ＆ドロップにも対応（複数同時選択可）。<br />
-          iPhone Safari でも拡張子制限なしで中身を自動判別します。
+          対応: .phi / .json / 音源(.mp3 .m4a .wav) / 画像(.png .jpg .webp)<br />
+          D&amp;D・複数同時選択対応（iPhone Safari でも拡張子制限なし）
         </p>
       </div>
 
@@ -64,13 +67,31 @@
           </div>
         </div>
         <div class="setting-row">
-          <label for="input-speed">ノーツ速度 (<span id="speed-val">1.0</span>x)</label>
-          <input id="input-speed" type="range" min="0.5" max="2.5" step="0.1" value="1.0" />
+          <label for="input-note-size">ノーツサイズ (<span id="note-size-val">1.00</span>x)</label>
+          <input id="input-note-size" type="range" min="0.6" max="1.6" step="0.05" value="1.0" />
         </div>
         <div class="setting-row">
           <label for="input-autoplay">AutoPlay（自動確認）</label>
           <label class="toggle">
             <input id="input-autoplay" type="checkbox" />
+            <span class="toggle-track"></span>
+          </label>
+        </div>
+        <div class="setting-row">
+          <label for="input-se-enabled">ヒット音 (SE)</label>
+          <div class="stepper">
+            <input id="input-se-volume" type="range" min="0" max="100" step="5" value="70" />
+            <span id="se-vol-val" class="vol-label">70%</span>
+            <label class="toggle">
+              <input id="input-se-enabled" type="checkbox" checked />
+              <span class="toggle-track"></span>
+            </label>
+          </div>
+        </div>
+        <div class="setting-row">
+          <label for="input-force-landscape">縦持ち時に横画面へ自動回転</label>
+          <label class="toggle">
+            <input id="input-force-landscape" type="checkbox" checked />
             <span class="toggle-track"></span>
           </label>
         </div>
@@ -80,9 +101,15 @@
         <button id="btn-play" class="btn btn-primary" type="button">
           無音テスト再生
         </button>
-        <div class="actions-sub">
+        <div class="actions-sub actions-sub-4">
           <button id="btn-export-phi" class="btn btn-ghost" type="button">
-            .phi にまとめて保存
+            .phi 保存
+          </button>
+          <a href="./editor.html" class="btn btn-ghost">
+            譜面エディタ
+          </a>
+          <button id="btn-fullscreen" class="btn btn-ghost" type="button">
+            全画面切替
           </button>
           <button id="btn-reset-sample" class="btn btn-ghost" type="button">
             サンプルに戻す
@@ -91,8 +118,8 @@
       </div>
 
       <footer class="controls-note">
-        <span>PC操作: S / D / F / Space / J / K / L</span>
-        <span>スマホ: 複数指タップ・ホールド・スライド対応</span>
+        <span>スマホ操作: 複数指タップ・ホールド・スライド対応</span>
+        <span>PC: 譜面エディタでの作成・テスト確認向け</span>
       </footer>
     </div>
   </div>

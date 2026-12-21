@@ -1,11 +1,13 @@
 export const PHI_MAGIC = 'PHI1';
 export const PHI_FORMAT_VERSION = 1;
+export const FIXED_LANES = 6;
 
 export const JUDGE_WINDOWS = {
   PERFECT: 0.080,
   GOOD: 0.160,
-  BAD: 0.220,
-  HOLD_TAIL_GRACE: 0.120,
+  BAD: 0.180,
+  HOLD_TAIL_GRACE: 0.200,
+  HOLD_REGRAB_GRACE: 0.060,
 };
 
 export const SCORE = {
@@ -25,21 +27,11 @@ export const RANKS = [
   { id: 'F', minScore: 0 },
 ];
 
-export const HIT_HALF_WIDTH = 0.16;
-export const FLICK_DIST_THRESHOLD = 0.024;
+export const HIT_HALF_WIDTH = 0.13;
+export const FLICK_DIST_THRESHOLD = 0.028;
 export const FLICK_VEL_THRESHOLD = 0.35;
 export const BASE_NOTE_SPEED = 0.65;
 export const LEAD_IN_SEC = 1.5;
-
-export const KEY_LANES = {
-  KeyS: -0.36,
-  KeyD: -0.22,
-  KeyF: -0.08,
-  Space: 0.0,
-  KeyJ: 0.08,
-  KeyK: 0.22,
-  KeyL: 0.36,
-};
 
 export const COLORS = {
   bg: '#0b0d12',
@@ -50,12 +42,16 @@ export const COLORS = {
   lineNormal: '#e8edf5',
   lineFC: '#5ec8ff',
   lineAP: '#f5d47a',
-  tap: '#57d4ff',
-  drag: '#f5cd63',
-  flick: '#ff6488',
-  hold: '#57d4ff',
-  holdBody: 'rgba(87, 212, 255, 0.42)',
-  multiBorder: '#ffd977',
+  tap: '#42d4ff',
+  tapCore: '#e6faff',
+  drag: '#f7e04a',
+  dragCore: '#fffbe0',
+  flick: '#ff557a',
+  flickCore: '#ffe6ec',
+  hold: '#42d4ff',
+  holdBody: 'rgba(66, 212, 255, 0.48)',
+  holdRail: 'rgba(180, 242, 255, 0.85)',
+  multiBorder: '#ffe875',
   perfect: '#f5d47a',
   good: '#5ec8ff',
   bad: '#ff6488',
@@ -63,8 +59,11 @@ export const COLORS = {
 
 export const DEFAULT_SETTINGS = {
   offsetMs: 0,
-  noteSpeed: 1.0,
   autoPlay: false,
+  seEnabled: true,
+  seVolume: 0.7,
+  forceLandscape: true,
+  noteSize: 1.0,
 };
 
 export const SETTINGS_STORAGE_KEY = 'phigros_proto_settings_v1';

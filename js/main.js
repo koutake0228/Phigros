@@ -5,6 +5,12 @@ import {
 } from './constants.js';
 import { AudioEngine } from './audio.js';
 import { evaluateLine, normalizeChart } from './chart.js';
+import {
+  clearPlayerSession,
+  loadEditorSession,
+  loadPlayerSession,
+  savePlayerSession,
+} from './draft-store.js';
 import { InputManager } from './input.js';
 import { JudgeEngine } from './judge.js';
 import { detectAndParseFile, packPhi } from './phi-format.js';
@@ -33,11 +39,16 @@ const el = {
   inputOffset: document.getElementById('input-offset'),
   offsetMinus: document.getElementById('offset-minus'),
   offsetPlus: document.getElementById('offset-plus'),
-  inputSpeed: document.getElementById('input-speed'),
-  speedVal: document.getElementById('speed-val'),
+  inputNoteSize: document.getElementById('input-note-size'),
+  noteSizeVal: document.getElementById('note-size-val'),
   inputAutoplay: document.getElementById('input-autoplay'),
+  inputSeEnabled: document.getElementById('input-se-enabled'),
+  inputSeVolume: document.getElementById('input-se-volume'),
+  seVolVal: document.getElementById('se-vol-val'),
+  inputForceLandscape: document.getElementById('input-force-landscape'),
   btnPlay: document.getElementById('btn-play'),
   btnExportPhi: document.getElementById('btn-export-phi'),
+  btnFullscreen: document.getElementById('btn-fullscreen'),
   btnResetSample: document.getElementById('btn-reset-sample'),
   pauseReason: document.getElementById('pause-reason'),
   btnResume: document.getElementById('btn-resume'),
@@ -135,7 +146,7 @@ function updateMenuUI() {
   const diff = appState.meta.difficulty || 'IN';
   el.songSub.textContent = `${composer} / ${diff}`;
 
-  el.statusChart.textContent = `${appState.chart.totalNotes} notes / ${appState.chart.judgeLines.length} lines`;
+  el.statusChart.textContent = `${appState.chart.totalNotes} notes / 速度 ${appState.chart.noteSpeed.toFixed(1)}x`;
 
   if (audio.hasAudio()) {
     const dur = audio.getDuration().toFixed(1);
@@ -149,9 +160,66 @@ function updateMenuUI() {
   }
 
   el.inputOffset.value = String(appState.settings.offsetMs);
-  el.inputSpeed.value = String(appState.settings.noteSpeed);
-  el.speedVal.textContent = Number(appState.settings.noteSpeed).toFixed(1);
+  const noteSize = Number(appState.settings.noteSize) || 1.0;
+  el.inputNoteSize.value = String(noteSize);
+  el.noteSizeVal.textContent = noteSize.toFixed(2);
   el.inputAutoplay.checked = Boolean(appState.settings.autoPlay);
+  el.inputSeEnabled.checked = appState.settings.seEnabled !== false;
+  const volPct = Math.round((appState.settings.seVolume ?? 0.7) * 100);
+  el.inputSeVolume.value = String(volPct);
+  el.seVolVal.textContent = `${volPct}%`;
+  el.inputForceLandscape.checked = appState.settings.forceLandscape !== false;
+  renderer.setForceLandscape(appState.settings.forceLandscape !== false);
+  el.btnPause.classList.toggle('rotated-landscape', renderer.isRotated());
+}
+
+function syncLayout() {
+  renderer.resize();
+  el.btnPause.classList.toggle('rotated-landscape', renderer.isRotated());
+}
+
+async function tryEnterFullscreenAndLandscape() {
+  const docEl = document.documentElement;
+  try {
+    if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+      if (docEl.requestFullscreen) {
+        await docEl.requestFullscreen({ navigationUI: 'hide' });
+      } else if (docEl.webkitRequestFullscreen) {
+        docEl.webkitRequestFullscreen();
+      }
+    }
+  } catch {
+    // iPhone Safari does not support Fullscreen API on non-video elements
+  }
+  try {
+    if (screen.orientation && screen.orientation.lock) {
+      await screen.orientation.lock('landscape');
+    }
+  } catch {
+    // Fallback is handled automatically by Renderer 90-deg rotation
+  }
+  syncLayout();
+}
+
+async function toggleFullscreen() {
+  const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+  if (fsEl) {
+    try {
+      if (document.exitFullscreen) await document.exitFullscreen();
+      else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+    } catch {
+      // Ignore exit error
+    }
+    syncLayout();
+    return;
+  }
+
+  const docEl = document.documentElement;
+  if (!docEl.requestFullscreen && !docEl.webkitRequestFullscreen) {
+    showMessage('iPhone Safari では「共有 → ホーム画面に追加」から開くとアドレスバー無しの全画面で遊べます。');
+    return;
+  }
+  await tryEnterFullscreenAndLandscape();
 }
 
 function setScreen(next) {
@@ -165,6 +233,10 @@ function setScreen(next) {
 
 function startGame() {
   audio.unlock();
+  const isTouchDevice = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
+  if (isTouchDevice && (appState.settings.forceLandscape || window.innerWidth < window.innerHeight)) {
+    tryEnterFullscreenAndLandscape();
+  }
   appState.judge = new JudgeEngine(appState.chart);
   input.clear();
   appState.lastFrameTime = performance.now() / 1000;
@@ -212,7 +284,8 @@ async function handleFiles(fileList) {
   clearMessage();
   audio.unlock();
 
-  const messages = [];
+  const okMsgs = [];
+  const errMsgs = [];
   for (const file of fileList) {
     try {
       const parsed = await detectAndParseFile(file);
@@ -220,16 +293,24 @@ async function handleFiles(fileList) {
         appState.rawChart = parsed.chart;
         appState.meta = { ...SAMPLE_META, ...parsed.meta };
         appState.chart = normalizeChart(parsed.chart, appState.meta);
+        appState.judge = new JudgeEngine(appState.chart);
 
         if (parsed.audio && parsed.audio.bytes) {
-          appState.audioAsset = parsed.audio;
-          await audio.decodeAudio(parsed.audio.bytes, parsed.audio.name || file.name);
+          try {
+            const dur = await audio.decodeAudio(parsed.audio.bytes, parsed.audio.name || file.name, parsed.audio.mime);
+            appState.audioAsset = parsed.audio;
+            okMsgs.push(`.phi「${appState.meta.title}」読込 (${appState.chart.totalNotes} notes / 音源 ${dur.toFixed(1)}s)`);
+          } catch (decodeErr) {
+            appState.audioAsset = null;
+            audio.clearAudio();
+            okMsgs.push(`.phi「${appState.meta.title}」読込 (${appState.chart.totalNotes} notes / 音源デコード失敗: ${decodeErr?.message || '非対応形式'})`);
+          }
         } else {
           appState.audioAsset = null;
           audio.clearAudio();
+          okMsgs.push(`.phi「${appState.meta.title}」読込 (${appState.chart.totalNotes} notes / 音源なし)`);
         }
         applyJacketAsset(parsed.jacket || null);
-        messages.push(`.phi パック「${appState.meta.title}」を読み込みました`);
       } else if (parsed.kind === 'chart') {
         appState.rawChart = parsed.chart;
         appState.meta = {
@@ -238,38 +319,50 @@ async function handleFiles(fileList) {
           title: parsed.meta.title || file.name.replace(/\.[^.]+$/, ''),
         };
         appState.chart = normalizeChart(parsed.chart, appState.meta);
-        messages.push(`譜面「${file.name}」を読み込みました`);
+        appState.judge = new JudgeEngine(appState.chart);
+        okMsgs.push(`譜面「${file.name}」を読み込みました`);
       } else if (parsed.kind === 'audio') {
+        await audio.decodeAudio(parsed.bytes, file.name, parsed.mime);
         appState.audioAsset = {
           bytes: parsed.bytes,
           mime: parsed.mime,
           name: parsed.name || file.name,
         };
-        await audio.decodeAudio(parsed.bytes, file.name);
         if (appState.meta.title === SAMPLE_META.title) {
           appState.meta.title = file.name.replace(/\.[^.]+$/, '');
           appState.meta.composer = 'Local Audio';
         }
-        messages.push(`音源「${file.name}」を読み込みました`);
+        okMsgs.push(`音源「${file.name}」を読み込みました`);
       } else if (parsed.kind === 'jacket') {
         applyJacketAsset({
           bytes: parsed.bytes,
           mime: parsed.mime,
           name: parsed.name || file.name,
         });
-        messages.push(`ジャケット「${file.name}」を読み込みました`);
+        okMsgs.push(`ジャケット「${file.name}」を読み込みました`);
       }
     } catch (err) {
-      showMessage(err.message || `読み込みに失敗しました: ${file.name}`, true);
-      updateMenuUI();
-      return;
+      errMsgs.push(err.message || `読み込みに失敗しました: ${file.name}`);
     }
   }
 
-  if (messages.length > 0) {
-    showMessage(messages.join(' / '), false);
+  el.fileInput.value = '';
+  if (errMsgs.length > 0) {
+    showMessage([...okMsgs, ...errMsgs].join(' / '), true);
+  } else if (okMsgs.length > 0) {
+    showMessage(okMsgs.join(' / '), false);
   }
+  persistPlayerState();
   updateMenuUI();
+}
+
+function persistPlayerState() {
+  savePlayerSession({
+    meta: appState.meta,
+    rawChart: appState.rawChart,
+    audioAsset: appState.audioAsset,
+    jacketAsset: appState.jacketAsset,
+  });
 }
 
 function exportPhiPack() {
@@ -295,7 +388,7 @@ function exportPhiPack() {
     document.body.appendChild(a);
     a.click();
     a.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 2000);
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
     showMessage(`「${safeTitle}.phi」を書き出しました。友達にそのまま共有できます。`);
   } catch (err) {
     showMessage(err.message || '.phi の書き出しに失敗しました。', true);
@@ -310,17 +403,20 @@ function resetToSample() {
   appState.rawChart = SAMPLE_CHART;
   appState.chart = normalizeChart(SAMPLE_CHART, SAMPLE_META);
   appState.judge = new JudgeEngine(appState.chart);
+  clearPlayerSession();
   showMessage('テスト用サンプル譜面（音源なし）に戻しました。');
   updateMenuUI();
 }
 
 // Event bindings
-window.addEventListener('resize', () => renderer.resize());
+window.addEventListener('resize', syncLayout);
+window.addEventListener('orientationchange', () => setTimeout(syncLayout, 120));
+if (window.visualViewport) {
+  window.visualViewport.addEventListener('resize', syncLayout);
+}
 
 el.btnPickFiles.addEventListener('click', () => {
   audio.unlock();
-  el.fileInput.value = '';
-  el.fileInput.click();
 });
 
 el.fileInput.addEventListener('change', (e) => {
@@ -361,10 +457,11 @@ el.inputOffset.addEventListener('change', () => {
   updateMenuUI();
 });
 
-el.inputSpeed.addEventListener('input', () => {
-  appState.settings.noteSpeed = Number(el.inputSpeed.value) || 1.0;
+el.inputNoteSize.addEventListener('input', () => {
+  const val = Number(el.inputNoteSize.value) || 1.0;
+  appState.settings.noteSize = val;
+  el.noteSizeVal.textContent = val.toFixed(2);
   saveSettings();
-  el.speedVal.textContent = appState.settings.noteSpeed.toFixed(1);
 });
 
 el.inputAutoplay.addEventListener('change', () => {
@@ -372,8 +469,32 @@ el.inputAutoplay.addEventListener('change', () => {
   saveSettings();
 });
 
+el.inputSeEnabled.addEventListener('change', () => {
+  appState.settings.seEnabled = Boolean(el.inputSeEnabled.checked);
+  saveSettings();
+  if (appState.settings.seEnabled) {
+    audio.unlock();
+    audio.playSe('tap', { enabled: true, volume: appState.settings.seVolume });
+  }
+});
+
+el.inputSeVolume.addEventListener('input', () => {
+  const pct = Number(el.inputSeVolume.value) || 0;
+  appState.settings.seVolume = pct / 100;
+  el.seVolVal.textContent = `${pct}%`;
+  saveSettings();
+});
+
+el.inputForceLandscape.addEventListener('change', () => {
+  appState.settings.forceLandscape = Boolean(el.inputForceLandscape.checked);
+  saveSettings();
+  renderer.setForceLandscape(appState.settings.forceLandscape);
+  syncLayout();
+});
+
 el.btnPlay.addEventListener('click', startGame);
 el.btnExportPhi.addEventListener('click', exportPhiPack);
+el.btnFullscreen.addEventListener('click', toggleFullscreen);
 el.btnResetSample.addEventListener('click', resetToSample);
 el.btnPause.addEventListener('click', () => pauseGame(''));
 el.btnResume.addEventListener('click', resumeGame);
@@ -406,7 +527,7 @@ function tick() {
   appState.lastFrameTime = now;
 
   const totalOffsetSec = ((appState.meta.offsetMs || 0) + appState.settings.offsetMs) / 1000;
-  const totalDuration = Math.max(appState.chart.durationSec, audio.getDuration() + 0.5);
+  const totalDuration = audio.hasAudio() ? audio.getDuration() + 0.5 : appState.chart.durationSec;
 
   if (appState.screen === 'playing') {
     const chartTime = audio.getCurrentTime() - totalOffsetSec;
@@ -416,6 +537,11 @@ function tick() {
     appState.judge.update(chartTime, lineStates, pointers, {
       autoPlay: appState.settings.autoPlay,
       dt,
+      onHit: (noteType) =>
+        audio.playSe(noteType, {
+          enabled: appState.settings.seEnabled !== false,
+          volume: appState.settings.seVolume ?? 0.7,
+        }),
     });
     input.endFrame();
 
@@ -425,7 +551,8 @@ function tick() {
       judgeState: appState.judge,
       chartTime,
       totalDuration,
-      noteSpeed: appState.settings.noteSpeed,
+      noteSpeed: appState.chart.noteSpeed,
+      noteSize: appState.settings.noteSize ?? 1.0,
       autoPlay: appState.settings.autoPlay,
       silentMode: !audio.hasAudio(),
       meta: appState.meta,
@@ -445,7 +572,8 @@ function tick() {
       judgeState: appState.judge,
       chartTime: previewTime,
       totalDuration,
-      noteSpeed: appState.settings.noteSpeed,
+      noteSpeed: appState.chart.noteSpeed,
+      noteSize: appState.settings.noteSize ?? 1.0,
       autoPlay: appState.settings.autoPlay,
       silentMode: !audio.hasAudio(),
       meta: appState.meta,
@@ -456,6 +584,109 @@ function tick() {
   requestAnimationFrame(tick);
 }
 
+async function applyRestoredSession(session) {
+  appState.meta = { ...SAMPLE_META, ...(session.meta || {}) };
+  appState.rawChart = session.rawChart || session.chart;
+  appState.chart = normalizeChart(appState.rawChart, appState.meta);
+  appState.judge = new JudgeEngine(appState.chart);
+  applyJacketAsset(session.jacketAsset || null);
+
+  let audioText = '音源なし';
+  if (session.audioAsset && session.audioAsset.bytes) {
+    appState.audioAsset = session.audioAsset;
+    try {
+      const dur = await audio.decodeAudio(
+        session.audioAsset.bytes,
+        session.audioAsset.name || 'audio',
+        session.audioAsset.mime
+      );
+      audioText = `音源 ${dur.toFixed(1)}s`;
+    } catch {
+      audio.clearAudio();
+      audioText = '音源デコード失敗';
+    }
+  } else {
+    appState.audioAsset = null;
+    audio.clearAudio();
+  }
+  return audioText;
+}
+
+async function restoreInitialState() {
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('from') === 'editor') {
+    if (params.get('auto') === '1') {
+      appState.settings.autoPlay = true;
+    }
+
+    const session = await loadEditorSession();
+    if (session && session.chart) {
+      const audioText = await applyRestoredSession(session);
+      persistPlayerState();
+      showMessage(`エディタから読み込みました（${appState.chart.totalNotes} notes / ${audioText}）。「プレイ開始」で確認できます。`);
+      updateMenuUI();
+      return;
+    }
+
+    try {
+      const raw = localStorage.getItem('phigros_proto_editor_draft_v1');
+      if (raw) {
+        const d = JSON.parse(raw);
+        if (Array.isArray(d.notes)) {
+          const bpm = Number(d.bpm) || 128;
+          const noteSpeed = Number(d.noteSpeed) || 1.0;
+          const offsetMs = Number(d.offsetMs) || 0;
+          const lanes = 6;
+          const notes = d.notes.map((n) => {
+            const out = {
+              type: n.type || 'tap',
+              time: Number((n.beat * (60 / bpm)).toFixed(4)),
+              positionX: Number((-0.42 + ((n.lane + 0.5) / lanes) * 0.84).toFixed(4)),
+              above: true,
+            };
+            if (out.type === 'hold') {
+              out.holdDuration = Number(Math.max(0.05, (n.endBeat - n.beat) * (60 / bpm)).toFixed(4));
+            }
+            return out;
+          });
+          const chartObj = {
+            bpm,
+            offsetMs,
+            noteSpeed,
+            judgeLines: [
+              {
+                moveEvents: [{ startTime: 0, endTime: 1, startX: 0.5, endX: 0.5, startY: 0.78, endY: 0.78, easing: 'linear' }],
+                rotateEvents: [{ startTime: 0, endTime: 1, start: 0, end: 0, easing: 'linear' }],
+                alphaEvents: [{ startTime: 0, endTime: 1, start: 1, end: 1, easing: 'linear' }],
+                speedEvents: [{ startTime: 0, endTime: 9999, value: 1.0 }],
+                notes,
+              },
+            ],
+          };
+          appState.meta = { ...SAMPLE_META, ...(d.meta || {}), noteSpeed, offsetMs };
+          appState.rawChart = chartObj;
+          appState.chart = normalizeChart(chartObj, appState.meta);
+          appState.judge = new JudgeEngine(appState.chart);
+          persistPlayerState();
+          showMessage(`エディタの下書き「${appState.meta.title}」を読み込みました（音源がある場合は別途読み込んでください）。`);
+          updateMenuUI();
+          return;
+        }
+      }
+    } catch {
+      // Ignore invalid draft
+    }
+  }
+
+  // Restore last loaded .phi / chart / audio / jacket when returning from editor
+  const lastPlayer = await loadPlayerSession();
+  if (lastPlayer && (lastPlayer.rawChart || lastPlayer.chart)) {
+    await applyRestoredSession(lastPlayer);
+    updateMenuUI();
+  }
+}
+
 updateMenuUI();
 setScreen('menu');
+restoreInitialState();
 requestAnimationFrame(tick);

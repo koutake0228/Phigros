@@ -18,6 +18,7 @@ export class JudgeEngine {
     this.allPerfect = true;
     this.fullCombo = true;
     this.hitEffects = [];
+    this.lastJudgement = null;
 
     this.noteStates = this.chart.judgeLines.map((line) =>
       line.notes.map((note) => ({
@@ -25,14 +26,14 @@ export class JudgeEngine {
         status: 'pending', // 'pending' | 'holding' | 'judged'
         headResult: null,
         lastSparkTime: -10,
+        dragCaught: false,
+        flickCaught: false,
+        releaseTime: null,
       }))
     );
   }
 
   _projectPointer(pointer, lineState) {
-    if (pointer.isKeyboard) {
-      return { localX: pointer.laneX, localY: 0 };
-    }
     const dx = pointer.x - lineState.x;
     const dy = pointer.y - lineState.y;
     const cos = Math.cos(lineState.angleRad);
@@ -56,7 +57,17 @@ export class JudgeEngine {
     });
   }
 
-  _recordResult(state, result, lineState, spawnSpark = true) {
+  _setFeedback(result, timing = '') {
+    this.lastJudgement = {
+      text: result.toUpperCase(),
+      result,
+      timing,
+      age: 0,
+      duration: 0.45,
+    };
+  }
+
+  _recordResult(state, result, lineState, spawnSpark = true, timing = '') {
     state.status = 'judged';
     if (result === 'perfect') {
       this.perfect++;
@@ -83,6 +94,7 @@ export class JudgeEngine {
     if (spawnSpark && result !== 'miss') {
       this._spawnEffect(lineState, state.note.positionX, result);
     }
+    this._setFeedback(result, timing);
     this._recomputeScore();
   }
 
@@ -102,8 +114,7 @@ export class JudgeEngine {
     this.accuracy = judgedCount > 0 ? weightedHits / judgedCount : 1.0;
   }
 
-  update(chartTime, lineStates, pointers, { autoPlay = false, dt = 0.016 } = {}) {
-    // Advance hit effects
+  update(chartTime, lineStates, pointers, { autoPlay = false, dt = 0.016, onHit = null } = {}) {
     for (let i = this.hitEffects.length - 1; i >= 0; i--) {
       this.hitEffects[i].age += dt;
       if (this.hitEffects[i].age >= this.hitEffects[i].duration) {
@@ -111,7 +122,13 @@ export class JudgeEngine {
       }
     }
 
-    // Pre-project pointers per line
+    if (this.lastJudgement) {
+      this.lastJudgement.age += dt;
+      if (this.lastJudgement.age >= this.lastJudgement.duration) {
+        this.lastJudgement = null;
+      }
+    }
+
     const projectedByLine = this.chart.judgeLines.map((_, lineIdx) => {
       const ls = lineStates[lineIdx];
       return pointers.map((p) => ({
@@ -119,6 +136,74 @@ export class JudgeEngine {
         ...this._projectPointer(p, ls),
       }));
     });
+
+    // Pointer-first best-match for Tap & Hold heads (prevents note stealing)
+    if (!autoPlay) {
+      for (let pIdx = 0; pIdx < pointers.length; pIdx++) {
+        const ptr = pointers[pIdx];
+        if (!ptr.isNew || ptr.consumedTap) continue;
+
+        let best = null;
+        for (let lineIdx = 0; lineIdx < this.noteStates.length; lineIdx++) {
+          const lp = projectedByLine[lineIdx][pIdx];
+          const states = this.noteStates[lineIdx];
+
+          for (let i = 0; i < states.length; i++) {
+            const st = states[i];
+            if (st.status !== 'pending') continue;
+            const note = st.note;
+            if (note.type !== 'tap' && note.type !== 'hold') continue;
+
+            const distX = Math.abs(lp.localX - note.positionX);
+            if (distX > HIT_HALF_WIDTH) continue;
+
+            const delta = chartTime - note.time; // <0 early, >0 late
+            const limit = note.type === 'tap' ? JUDGE_WINDOWS.BAD : JUDGE_WINDOWS.GOOD;
+            if (delta < -limit || delta > limit) continue;
+
+            if (!best) {
+              best = { lineIdx, st, distX, delta };
+            } else {
+              const timeDiff = note.time - best.st.note.time;
+              if (timeDiff < -0.02 || (Math.abs(timeDiff) <= 0.02 && distX < best.distX)) {
+                best = { lineIdx, st, distX, delta };
+              }
+            }
+          }
+        }
+
+        if (best) {
+          ptr.consumedTap = true;
+          const { lineIdx, st, delta } = best;
+          const ls = lineStates[lineIdx];
+          const absDelta = Math.abs(delta);
+          const timing = delta < 0 ? 'EARLY' : 'LATE';
+          const result =
+            absDelta <= JUDGE_WINDOWS.PERFECT
+              ? 'perfect'
+              : absDelta <= JUDGE_WINDOWS.GOOD
+                ? 'good'
+                : 'bad';
+
+          if (st.note.type === 'hold') {
+            st.status = 'holding';
+            st.headResult = result;
+            st.lastSparkTime = chartTime;
+            st.releaseTime = null;
+            this._spawnEffect(ls, st.note.positionX, result);
+            this._setFeedback(result, result === 'perfect' ? '' : timing);
+            if (onHit && (result === 'perfect' || result === 'good')) {
+              onHit(st.note.type, result);
+            }
+          } else {
+            this._recordResult(st, result, ls, true, result === 'perfect' ? '' : timing);
+            if (onHit && (result === 'perfect' || result === 'good')) {
+              onHit(st.note.type, result);
+            }
+          }
+        }
+      }
+    }
 
     for (let lineIdx = 0; lineIdx < this.noteStates.length; lineIdx++) {
       const ls = lineStates[lineIdx];
@@ -130,7 +215,7 @@ export class JudgeEngine {
         if (st.status === 'judged') continue;
 
         const note = st.note;
-        const delta = chartTime - note.time; // >0 means late
+        const delta = chartTime - note.time;
 
         if (autoPlay) {
           if (st.status === 'pending' && chartTime >= note.time) {
@@ -139,8 +224,11 @@ export class JudgeEngine {
               st.headResult = 'perfect';
               st.lastSparkTime = chartTime;
               this._spawnEffect(ls, note.positionX, 'perfect');
+              this._setFeedback('perfect');
+              if (onHit) onHit(note.type, 'perfect');
             } else {
               this._recordResult(st, 'perfect', ls, true);
+              if (onHit) onHit(note.type, 'perfect');
             }
           } else if (st.status === 'holding') {
             if (chartTime - st.lastSparkTime >= 0.14) {
@@ -154,81 +242,76 @@ export class JudgeEngine {
           continue;
         }
 
-        // Manual judgment
+        // Hold sustain check with brief regrab grace
         if (st.status === 'holding') {
           if (chartTime >= note.endTime - JUDGE_WINDOWS.HOLD_TAIL_GRACE) {
             this._recordResult(st, st.headResult || 'perfect', ls, true);
             continue;
           }
           const stillHeld = linePointers.some(
-            (lp) => Math.abs(lp.localX - note.positionX) <= HIT_HALF_WIDTH * 1.25
+            (lp) => Math.abs(lp.localX - note.positionX) <= HIT_HALF_WIDTH * 1.3
           );
-          if (!stillHeld) {
-            this._recordResult(st, 'miss', ls, false);
-          } else if (chartTime - st.lastSparkTime >= 0.15) {
-            st.lastSparkTime = chartTime;
-            this._spawnEffect(ls, note.positionX, st.headResult || 'perfect');
-          }
-          continue;
-        }
-
-        // Pending notes: check miss timeout
-        const missThreshold = note.type === 'tap' ? JUDGE_WINDOWS.BAD : JUDGE_WINDOWS.GOOD;
-        if (delta > missThreshold) {
-          this._recordResult(st, 'miss', ls, false);
-          continue;
-        }
-
-        const absDelta = Math.abs(delta);
-
-        if (note.type === 'tap' || note.type === 'hold') {
-          if (absDelta <= (note.type === 'tap' ? JUDGE_WINDOWS.BAD : JUDGE_WINDOWS.GOOD)) {
-            const match = linePointers.find(
-              (lp) =>
-                lp.pointer.isNew &&
-                !lp.pointer.consumedTap &&
-                Math.abs(lp.localX - note.positionX) <= HIT_HALF_WIDTH
-            );
-            if (match) {
-              match.pointer.consumedTap = true;
-              const result =
-                absDelta <= JUDGE_WINDOWS.PERFECT
-                  ? 'perfect'
-                  : absDelta <= JUDGE_WINDOWS.GOOD
-                    ? 'good'
-                    : 'bad';
-
-              if (note.type === 'hold') {
-                st.status = 'holding';
-                st.headResult = result;
-                st.lastSparkTime = chartTime;
-                this._spawnEffect(ls, note.positionX, result);
-              } else {
-                this._recordResult(st, result, ls, true);
-              }
+          if (stillHeld) {
+            st.releaseTime = null;
+            if (chartTime - st.lastSparkTime >= 0.15) {
+              st.lastSparkTime = chartTime;
+              this._spawnEffect(ls, note.positionX, st.headResult || 'perfect');
+            }
+          } else {
+            if (st.releaseTime === null) {
+              st.releaseTime = chartTime;
+            }
+            if (chartTime - st.releaseTime > JUDGE_WINDOWS.HOLD_REGRAB_GRACE) {
+              this._recordResult(st, 'miss', ls, false);
             }
           }
-        } else if (note.type === 'drag') {
-          // Drag auto-collects at note time if any active pointer is within hit width
-          if (absDelta <= JUDGE_WINDOWS.PERFECT && chartTime >= note.time - 0.025) {
-            const match = linePointers.some(
+          continue;
+        }
+
+        // Drag pre-catch (±160ms) & completion
+        if (note.type === 'drag') {
+          if (Math.abs(delta) <= JUDGE_WINDOWS.GOOD) {
+            const caught = linePointers.some(
               (lp) => Math.abs(lp.localX - note.positionX) <= HIT_HALF_WIDTH * 1.15
             );
-            if (match) {
-              this._recordResult(st, 'perfect', ls, true);
-            }
+            if (caught) st.dragCaught = true;
           }
-        } else if (note.type === 'flick') {
-          if (absDelta <= JUDGE_WINDOWS.GOOD) {
-            const match = linePointers.some(
+          if (st.dragCaught && chartTime >= note.time) {
+            this._recordResult(st, 'perfect', ls, true);
+            if (onHit) onHit(note.type, 'perfect');
+            continue;
+          }
+          if (!st.dragCaught && delta > JUDGE_WINDOWS.GOOD) {
+            this._recordResult(st, 'miss', ls, false);
+          }
+          continue;
+        }
+
+        // Flick pre-catch (±160ms) & completion
+        if (note.type === 'flick') {
+          if (Math.abs(delta) <= JUDGE_WINDOWS.GOOD) {
+            const caught = linePointers.some(
               (lp) =>
                 lp.pointer.flickActive &&
-                Math.abs(lp.localX - note.positionX) <= HIT_HALF_WIDTH * 1.2
+                Math.abs(lp.localX - note.positionX) <= HIT_HALF_WIDTH * 1.25
             );
-            if (match) {
-              this._recordResult(st, 'perfect', ls, true);
-            }
+            if (caught) st.flickCaught = true;
           }
+          if (st.flickCaught && chartTime >= note.time) {
+            this._recordResult(st, 'perfect', ls, true);
+            if (onHit) onHit(note.type, 'perfect');
+            continue;
+          }
+          if (!st.flickCaught && delta > JUDGE_WINDOWS.GOOD) {
+            this._recordResult(st, 'miss', ls, false);
+          }
+          continue;
+        }
+
+        // Pending Tap / Hold late miss
+        const missLimit = note.type === 'tap' ? JUDGE_WINDOWS.BAD : JUDGE_WINDOWS.GOOD;
+        if (delta > missLimit) {
+          this._recordResult(st, 'miss', ls, false);
         }
       }
     }
