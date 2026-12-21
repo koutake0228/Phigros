@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <title>Phigros Web Prototype</title>
+  <link rel="stylesheet" href="./css/style.css" />
+</head>
+<body>
+  <canvas id="game-canvas"></canvas>
+
+  <!-- In-game Pause Button -->
+  <button id="btn-pause" class="hud-pause-btn hidden" type="button" aria-label="一時停止">
+    <span>II</span>
+  </button>
+
+  <!-- Idle / Setup Overlay -->
+  <div id="overlay-menu" class="overlay">
+    <div class="panel">
+      <header class="panel-header">
+        <div>
+          <p class="eyebrow">WEB RHYTHM PROTOTYPE</p>
+          <h1 id="song-title">Prototype Demo (Silent)</h1>
+          <p id="song-sub" class="sub">No Audio (Test Chart) / IN Lv.11</p>
+        </div>
+        <div id="jacket-box" class="jacket-box">
+          <span>NO JACKET</span>
+        </div>
+      </header>
+
+      <div class="status-grid">
+        <div class="status-item">
+          <span class="label">譜面</span>
+          <strong id="status-chart">サンプル譜面 (34 notes)</strong>
+        </div>
+        <div class="status-item">
+          <span class="label">音源</span>
+          <strong id="status-audio" class="warn">未読み込み（無音テスト再生）</strong>
+        </div>
+      </div>
+
+      <div id="drop-zone" class="drop-zone">
+        <input id="file-input" type="file" multiple class="file-input-hidden" />
+        <button id="btn-pick-files" class="btn btn-secondary" type="button">
+          .phi / 譜面 / 音源 / 画像 を読み込む
+        </button>
+        <p class="hint">
+          PCはドラッグ＆ドロップにも対応（複数同時選択可）。<br />
+          iPhone Safari でも拡張子制限なしで中身を自動判別します。
+        </p>
+      </div>
+
+      <div id="message-bar" class="message-bar hidden" role="status"></div>
+
+      <section class="settings-box">
+        <div class="setting-row">
+          <label for="input-offset">判定オフセット (ms)</label>
+          <div class="stepper">
+            <button type="button" id="offset-minus" class="btn-mini">-5</button>
+            <input id="input-offset" type="number" step="1" min="-500" max="500" value="0" />
+            <button type="button" id="offset-plus" class="btn-mini">+5</button>
+          </div>
+        </div>
+        <div class="setting-row">
+          <label for="input-speed">ノーツ速度 (<span id="speed-val">1.0</span>x)</label>
+          <input id="input-speed" type="range" min="0.5" max="2.5" step="0.1" value="1.0" />
+        </div>
+        <div class="setting-row">
+          <label for="input-autoplay">AutoPlay（自動確認）</label>
+          <label class="toggle">
+            <input id="input-autoplay" type="checkbox" />
+            <span class="toggle-track"></span>
+          </label>
+        </div>
+      </section>
+
+      <div class="actions">
+        <button id="btn-play" class="btn btn-primary" type="button">
+          無音テスト再生
+        </button>
+        <div class="actions-sub">
+          <button id="btn-export-phi" class="btn btn-ghost" type="button">
+            .phi にまとめて保存
+          </button>
+          <button id="btn-reset-sample" class="btn btn-ghost" type="button">
+            サンプルに戻す
+          </button>
+        </div>
+      </div>
+
+      <footer class="controls-note">
+        <span>PC操作: S / D / F / Space / J / K / L</span>
+        <span>スマホ: 複数指タップ・ホールド・スライド対応</span>
+      </footer>
+    </div>
+  </div>
+
+  <!-- Pause Overlay -->
+  <div id="overlay-pause" class="overlay hidden">
+    <div class="panel panel-compact">
+      <p class="eyebrow">PAUSED</p>
+      <h2>一時停止中</h2>
+      <p id="pause-reason" class="sub"></p>
+      <div class="actions">
+        <button id="btn-resume" class="btn btn-primary" type="button">再開する</button>
+        <button id="btn-restart" class="btn btn-secondary" type="button">最初からやり直す</button>
+        <button id="btn-to-menu" class="btn btn-ghost" type="button">メニューに戻る</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Result Overlay -->
+  <div id="overlay-result" class="overlay hidden">
+    <div class="panel panel-compact">
+      <p class="eyebrow">RESULT</p>
+      <div class="result-top">
+        <div id="res-rank" class="rank-badge">φ</div>
+        <div>
+          <div id="res-score" class="res-score">1000000</div>
+          <div id="res-acc" class="sub">Accuracy 100.00% / Max Combo 34</div>
+        </div>
+      </div>
+      <div class="judge-counts">
+        <div><span>PERFECT</span><strong id="res-p">0</strong></div>
+        <div><span>GOOD</span><strong id="res-g">0</strong></div>
+        <div><span>BAD</span><strong id="res-b">0</strong></div>
+        <div><span>MISS</span><strong id="res-m">0</strong></div>
+      </div>
+      <div class="actions">
+        <button id="btn-retry" class="btn btn-primary" type="button">もう一度プレイ</button>
+        <button id="btn-result-menu" class="btn btn-ghost" type="button">メニューに戻る</button>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./js/main.js"></script>
+</body>
+</html>
