@@ -42,6 +42,7 @@ export class InputManager {
         isNew: true,
         consumedTap: false,
         flickActive: false,
+        consumedFlick: false,
         flickUsedTime: -10,
       });
     });
@@ -61,8 +62,9 @@ export class InputManager {
       const anchor = state.history[0];
       const trailDist = Math.hypot(pt.x - anchor.x, pt.y - anchor.y);
 
-      if (trailDist >= FLICK_DIST_THRESHOLD && now - state.flickUsedTime >= 0.06) {
+      if (trailDist >= FLICK_DIST_THRESHOLD && now - state.flickUsedTime >= 0.09) {
         state.flickActive = true;
+        state.consumedFlick = false;
         state.flickUsedTime = now;
         state.history = [{ x: pt.x, y: pt.y, t: now }];
       }
@@ -97,7 +99,7 @@ export class InputManager {
     const now = performance.now() / 1000;
     for (const p of this.pointers.values()) {
       p.isNew = false;
-      if (p.flickActive && now - p.flickUsedTime > 0.09) {
+      if (p.flickActive && now - p.flickUsedTime > 0.08) {
         p.flickActive = false;
       }
     }

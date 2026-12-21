@@ -28,7 +28,7 @@ export const RANKS = [
 ];
 
 export const HIT_HALF_WIDTH = 0.13;
-export const FLICK_DIST_THRESHOLD = 0.028;
+export const FLICK_DIST_THRESHOLD = 0.042;
 export const FLICK_VEL_THRESHOLD = 0.35;
 export const BASE_NOTE_SPEED = 0.65;
 export const LEAD_IN_SEC = 1.5;

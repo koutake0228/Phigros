@@ -203,6 +203,50 @@ export class JudgeEngine {
           }
         }
       }
+
+      // Pointer-first best-match for Flick (strictly 1 flick gesture = 1 note)
+      for (let pIdx = 0; pIdx < pointers.length; pIdx++) {
+        const ptr = pointers[pIdx];
+        if (!ptr.flickActive || ptr.consumedFlick) continue;
+
+        let best = null;
+        for (let lineIdx = 0; lineIdx < this.noteStates.length; lineIdx++) {
+          const lp = projectedByLine[lineIdx][pIdx];
+          const states = this.noteStates[lineIdx];
+
+          for (let i = 0; i < states.length; i++) {
+            const st = states[i];
+            if (st.status !== 'pending' || st.flickCaught) continue;
+            const note = st.note;
+            if (note.type !== 'flick') continue;
+
+            const distX = Math.abs(lp.localX - note.positionX);
+            if (distX > HIT_HALF_WIDTH * 1.05) continue;
+
+            const absDelta = Math.abs(chartTime - note.time);
+            if (absDelta > JUDGE_WINDOWS.GOOD) continue;
+
+            if (!best) {
+              best = { lineIdx, st, distX };
+            } else {
+              const timeDiff = note.time - best.st.note.time;
+              if (timeDiff < -0.02 || (Math.abs(timeDiff) <= 0.02 && distX < best.distX)) {
+                best = { lineIdx, st, distX };
+              }
+            }
+          }
+        }
+
+        if (best) {
+          ptr.consumedFlick = true;
+          ptr.flickActive = false;
+          best.st.flickCaught = true;
+          if (chartTime >= best.st.note.time) {
+            this._recordResult(best.st, 'perfect', lineStates[best.lineIdx], true);
+            if (onHit) onHit('flick', 'perfect');
+          }
+        }
+      }
     }
 
     for (let lineIdx = 0; lineIdx < this.noteStates.length; lineIdx++) {
@@ -287,16 +331,8 @@ export class JudgeEngine {
           continue;
         }
 
-        // Flick pre-catch (±160ms) & completion
+        // Flick pre-catch completion & miss (matching is handled strictly 1:1 above)
         if (note.type === 'flick') {
-          if (Math.abs(delta) <= JUDGE_WINDOWS.GOOD) {
-            const caught = linePointers.some(
-              (lp) =>
-                lp.pointer.flickActive &&
-                Math.abs(lp.localX - note.positionX) <= HIT_HALF_WIDTH * 1.25
-            );
-            if (caught) st.flickCaught = true;
-          }
           if (st.flickCaught && chartTime >= note.time) {
             this._recordResult(st, 'perfect', ls, true);
             if (onHit) onHit(note.type, 'perfect');

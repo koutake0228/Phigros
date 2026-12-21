@@ -40,6 +40,10 @@ body {
   display: none !important;
 }
 
+.ed-mobile-only {
+  display: none;
+}
+
 .sr-only {
   position: absolute;
   width: 1px;
@@ -361,14 +365,30 @@ body {
 }
 
 @media (max-width: 820px) {
+  .ed-mobile-only {
+    display: inline-flex;
+  }
+
   .ed-main {
     grid-template-columns: 1fr;
     grid-template-rows: auto 1fr;
   }
 
   .ed-sidebar {
-    max-height: 28dvh;
+    max-height: 30dvh;
     border-right: none;
     border-bottom: 1px solid var(--border);
+  }
+
+  .ed-sidebar.collapsed {
+    display: none;
+  }
+
+  .ed-stage {
+    grid-template-columns: 1fr 36px;
+  }
+
+  #ed-minimap {
+    width: 36px;
   }
 }

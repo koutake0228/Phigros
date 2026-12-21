@@ -18,6 +18,8 @@ const el = {
   fileInput: document.getElementById('ed-file-input'),
   btnLoad: document.getElementById('ed-btn-load'),
   btnTest: document.getElementById('ed-btn-test'),
+  btnSidebar: document.getElementById('ed-btn-sidebar'),
+  sidebar: document.querySelector('.ed-sidebar'),
   btnUndo: document.getElementById('ed-btn-undo'),
   btnRedo: document.getElementById('ed-btn-redo'),
   btnStop: document.getElementById('ed-btn-stop'),
@@ -733,6 +735,12 @@ el.btnClearJacket.addEventListener('click', () => {
 window.addEventListener('pagehide', () => {
   saveDraft();
   persistEditorAssets();
+});
+
+el.btnSidebar.addEventListener('click', () => {
+  const collapsed = el.sidebar.classList.toggle('collapsed');
+  el.btnSidebar.textContent = collapsed ? '設定を開く' : '設定を閉じる';
+  resizeCanvas();
 });
 
 el.btnTest.addEventListener('click', async () => {
