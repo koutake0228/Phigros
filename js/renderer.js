@@ -1,4 +1,4 @@
-import { BASE_NOTE_SPEED, COLORS } from './constants.js';
+import { BASE_NOTE_SPEED, COLORS, DEFAULT_NOTE_SPEED, LEAD_IN_SEC, NOTE_SPEED_DIVISOR } from './constants.js';
 
 export class Renderer {
   constructor(canvas) {
@@ -77,7 +77,7 @@ export class Renderer {
     judgeState,
     chartTime,
     totalDuration,
-    noteSpeed = 1.0,
+    noteSpeed = DEFAULT_NOTE_SPEED,
     noteSize = 1.0,
     autoPlay = false,
     silentMode = false,
@@ -137,10 +137,15 @@ export class Renderer {
     ctx.lineWidth = 1;
     ctx.strokeRect(pf.x, pf.y, pf.w, pf.h);
 
-    const speedPx = pf.h * BASE_NOTE_SPEED * noteSpeed;
+    const speedPx = pf.h * BASE_NOTE_SPEED * (noteSpeed / NOTE_SPEED_DIVISOR);
     const sizeScale = Math.max(0.5, Math.min(2.0, Number(noteSize) || 1.0));
     const noteW = Math.max(28, pf.w * 0.118 * sizeScale);
     const noteH = Math.max(6, noteW * 0.115);
+    const maxVisibleDist = Math.max(lw, lh) * 1.8;
+    const introAlpha =
+      isPlaying && chartTime < -LEAD_IN_SEC + 0.45
+        ? Math.max(0, Math.min(1, (chartTime + LEAD_IN_SEC) / 0.45))
+        : 1;
 
     // 3. Judge lines & Notes
     const lineColor = judgeState.allPerfect
@@ -176,6 +181,8 @@ export class Renderer {
       }
 
       // Draw Notes belonging to this line
+      ctx.save();
+      ctx.globalAlpha = introAlpha;
       const states = judgeState.noteStates[lineIdx] || [];
       for (let i = 0; i < states.length; i++) {
         const st = states[i];
@@ -189,8 +196,8 @@ export class Renderer {
           const headDist = (note.hitFloorPos - ls.floorPos) * note.speed * speedPx;
           const tailDist = (note.endFloorPos - ls.floorPos) * note.speed * speedPx;
           const clippedHead = st.status === 'holding' ? 0 : headDist;
-          if (tailDist < -20 && clippedHead < -20) continue;
-          if (clippedHead > pf.h * 1.4) continue;
+          if (tailDist < -40 && clippedHead < -40) continue;
+          if (clippedHead > maxVisibleDist) continue;
 
           const yHead = dir * Math.max(0, clippedHead);
           const yTail = dir * Math.max(0, tailDist);
@@ -198,16 +205,23 @@ export class Renderer {
           const bodyH = Math.abs(yTail - yHead);
 
           if (bodyH > 0.5) {
-            const bw = noteW * 0.88;
+            const bw = noteW * 0.86;
             const bx = nx - bw * 0.5;
-            ctx.fillStyle = COLORS.holdBody;
+            const bodyGrad = ctx.createLinearGradient(bx, 0, bx + bw, 0);
+            bodyGrad.addColorStop(0, 'rgba(92, 224, 255, 0.72)');
+            bodyGrad.addColorStop(0.2, 'rgba(66, 212, 255, 0.42)');
+            bodyGrad.addColorStop(0.8, 'rgba(66, 212, 255, 0.42)');
+            bodyGrad.addColorStop(1, 'rgba(92, 224, 255, 0.72)');
+            ctx.fillStyle = bodyGrad;
             ctx.fillRect(bx, topY, bw, bodyH);
 
-            // Crisp Phigros-style side edge rails & tail cap
-            ctx.fillStyle = COLORS.holdRail;
-            ctx.fillRect(bx, topY, 1.5, bodyH);
-            ctx.fillRect(bx + bw - 1.5, topY, 1.5, bodyH);
-            ctx.fillRect(bx, yTail - 1.5, bw, 3);
+            // Crisp Phigros-style side edge rails & chamfered tail cap
+            ctx.fillStyle = 'rgba(205, 246, 255, 0.92)';
+            ctx.fillRect(bx, topY, 2, bodyH);
+            ctx.fillRect(bx + bw - 2, topY, 2, bodyH);
+            this._traceChamferBar(ctx, nx, yTail, bw + 2, 4, 2);
+            ctx.fillStyle = '#9be8ff';
+            ctx.fill();
           }
 
           if (st.status !== 'holding') {
@@ -215,16 +229,17 @@ export class Renderer {
           }
         } else {
           const dist = (note.hitFloorPos - ls.floorPos) * note.speed * speedPx;
-          if (dist < -pf.h * 0.2 || dist > pf.h * 1.4) continue;
+          if (dist < -maxVisibleDist * 0.25 || dist > maxVisibleDist) continue;
           const ny = dir * dist;
           this._drawNoteCap(ctx, nx, ny, noteW, noteH, note.type, note.isMulti);
         }
       }
+      ctx.restore();
 
       ctx.restore();
     }
 
-    // 4. Hit Effects (crisp geometric diamond/square + 4 sparks)
+    // 4. Hit Effects (crisp geometric diamond/square + 6 sparks)
     for (let i = 0; i < judgeState.hitEffects.length; i++) {
       const fx = judgeState.hitEffects[i];
       const t = fx.age / fx.duration;
@@ -236,8 +251,8 @@ export class Renderer {
             ? COLORS.good
             : COLORS.bad;
 
-      const cx = pf.x + fx.x * pf.w;
-      const cy = pf.y + fx.y * pf.h;
+      const cx = pf.x + fx.lineX * pf.w + fx.localX * pf.w * Math.cos(fx.angleRad);
+      const cy = pf.y + fx.lineY * pf.h + fx.localX * pf.w * Math.sin(fx.angleRad);
       const size = noteW * (0.42 + t * 0.55);
 
       ctx.save();
@@ -272,49 +287,84 @@ export class Renderer {
     }
   }
 
+  _traceChamferBar(ctx, x, y, w, h, bevel) {
+    const hw = w * 0.5;
+    const hh = h * 0.5;
+    const b = Math.min(hw * 0.45, Math.max(1, bevel));
+    ctx.beginPath();
+    ctx.moveTo(x - hw + b, y - hh);
+    ctx.lineTo(x + hw - b, y - hh);
+    ctx.lineTo(x + hw, y);
+    ctx.lineTo(x + hw - b, y + hh);
+    ctx.lineTo(x - hw + b, y + hh);
+    ctx.lineTo(x - hw, y);
+    ctx.closePath();
+  }
+
   _drawNoteCap(ctx, x, y, w, h, type, isMulti) {
     const isDrag = type === 'drag';
     const isFlick = type === 'flick';
-    const drawH = isDrag ? h * 0.78 : h;
+    const drawW = isDrag ? w * 0.94 : w;
+    const drawH = isDrag ? h * 0.72 : h;
+    const bevel = isDrag ? drawH * 0.65 : drawH * 0.48;
+
     const baseColor = isDrag
-      ? COLORS.drag
+      ? '#ffe44d'
       : isFlick
-        ? COLORS.flick
-        : COLORS.tap;
+        ? '#ff4f76'
+        : '#3dd8ff';
     const coreColor = isDrag
-      ? COLORS.dragCore
+      ? '#fffbe0'
       : isFlick
-        ? COLORS.flickCore
-        : COLORS.tapCore;
+        ? '#ffe8ee'
+        : '#ebfbff';
 
     ctx.save();
 
+    // High-visibility Phigros gold double-highlight for simultaneous notes
     if (isMulti) {
-      ctx.strokeStyle = COLORS.multiBorder;
-      ctx.lineWidth = 2;
-      ctx.strokeRect(x - w * 0.5 - 2, y - drawH * 0.5 - 2, w + 4, drawH + 4);
+      this._traceChamferBar(ctx, x, y, drawW + 9, drawH + 8, bevel + 2.5);
+      ctx.fillStyle = '#06080d';
+      ctx.fill();
+
+      this._traceChamferBar(ctx, x, y, drawW + 7, drawH + 6, bevel + 2);
+      ctx.fillStyle = '#ffe45e';
+      ctx.fill();
+
+      this._traceChamferBar(ctx, x, y, drawW + 2.5, drawH + 2.5, bevel + 0.8);
+      ctx.fillStyle = '#090b10';
+      ctx.fill();
+    } else {
+      this._traceChamferBar(ctx, x, y, drawW + 2, drawH + 2, bevel + 0.5);
+      ctx.fillStyle = '#090b10';
+      ctx.fill();
     }
 
-    // Dark contrast frame + main Phigros bar
-    ctx.fillStyle = '#090b10';
-    ctx.fillRect(x - w * 0.5 - 0.5, y - drawH * 0.5 - 0.5, w + 1, drawH + 1);
-
+    // Main chamfered Phigros bar
+    this._traceChamferBar(ctx, x, y, drawW, drawH, bevel);
     ctx.fillStyle = baseColor;
-    ctx.fillRect(x - w * 0.5, y - drawH * 0.5, w, drawH);
+    ctx.fill();
 
-    // Crisp inner highlight stripe
+    // Crisp inner core highlight stripe
+    const coreW = drawW * 0.82;
+    const coreH = Math.max(1.8, drawH * 0.34);
+    this._traceChamferBar(ctx, x, y, coreW, coreH, coreH * 0.45);
     ctx.fillStyle = coreColor;
-    ctx.fillRect(x - w * 0.44, y - drawH * 0.16, w * 0.88, Math.max(1.5, drawH * 0.32));
+    ctx.fill();
 
     if (isFlick) {
-      // Phigros-style crisp center diamond notch
-      const ds = drawH * 0.52;
+      // Flanking wing accents + sharp center diamond notch
+      ctx.fillStyle = '#ffd0db';
+      ctx.fillRect(x - drawW * 0.32, y - drawH * 0.14, drawW * 0.12, drawH * 0.28);
+      ctx.fillRect(x + drawW * 0.20, y - drawH * 0.14, drawW * 0.12, drawH * 0.28);
+
+      const ds = drawH * 0.62;
       ctx.fillStyle = '#ffffff';
       ctx.beginPath();
       ctx.moveTo(x, y - ds);
-      ctx.lineTo(x + ds * 1.35, y);
+      ctx.lineTo(x + ds * 1.45, y);
       ctx.lineTo(x, y + ds);
-      ctx.lineTo(x - ds * 1.35, y);
+      ctx.lineTo(x - ds * 1.45, y);
       ctx.closePath();
       ctx.fill();
     }

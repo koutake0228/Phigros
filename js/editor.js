@@ -1,25 +1,49 @@
 import { AudioEngine } from './audio.js';
-import { COLORS, FIXED_LANES } from './constants.js';
+import { evaluateLine, formatEasingName, parseEasingName } from './chart.js';
+import { COLORS, DEFAULT_NOTE_SPEED, FIXED_LANES } from './constants.js';
 import { loadEditorSession, saveEditorSession } from './draft-store.js';
 import { detectAndParseFile, packPhi } from './phi-format.js';
 
 const DRAFT_KEY = 'phigros_proto_editor_draft_v1';
-const FIXED_LINE_Y = 0.78;
+const DEFAULT_LINE_Y = -55;
 const PLAYHEAD_RATIO = 0.82;
 const LANES = FIXED_LANES; // 6 lanes fixed
+
+function x100ToScreen(v) {
+  return 0.5 + (Number(v) || 0) / 200;
+}
+
+function y100ToScreen(v) {
+  return 0.5 - (Number(v) || 0) / 200;
+}
+
+function screenToX100(s) {
+  return Math.round((Number(s ?? 0.5) - 0.5) * 200 * 10) / 10;
+}
+
+function screenToY100(s) {
+  return Math.round((0.5 - Number(s ?? 0.775)) * 200 * 10) / 10;
+}
 
 const canvas = document.getElementById('editor-canvas');
 const ctx = canvas.getContext('2d');
 const minimap = document.getElementById('ed-minimap');
 const mctx = minimap.getContext('2d');
+const previewCanvas = document.getElementById('ed-line-preview');
+const pctx = previewCanvas.getContext('2d');
 const audio = new AudioEngine();
 
 const el = {
   fileInput: document.getElementById('ed-file-input'),
   btnLoad: document.getElementById('ed-btn-load'),
   btnTest: document.getElementById('ed-btn-test'),
-  btnSidebar: document.getElementById('ed-btn-sidebar'),
+  btnLeft: document.getElementById('ed-btn-left'),
+  btnRight: document.getElementById('ed-btn-right'),
   sidebar: document.querySelector('.ed-sidebar'),
+  rightPanel: document.querySelector('.ed-right-panel'),
+  lineTabs: document.getElementById('ed-line-tabs'),
+  btnAddLine: document.getElementById('ed-btn-add-line'),
+  btnDelLine: document.getElementById('ed-btn-del-line'),
   btnUndo: document.getElementById('ed-btn-undo'),
   btnRedo: document.getElementById('ed-btn-redo'),
   btnStop: document.getElementById('ed-btn-stop'),
@@ -32,14 +56,14 @@ const el = {
   rate: document.getElementById('ed-rate'),
   btnMetro: document.getElementById('ed-btn-metro'),
   zoom: document.getElementById('ed-zoom'),
-  zoomVal: document.getElementById('ed-zoom-val'),
+  zoomNum: document.getElementById('ed-zoom-num'),
   title: document.getElementById('ed-title'),
   composer: document.getElementById('ed-composer'),
   difficulty: document.getElementById('ed-difficulty'),
   bpm: document.getElementById('ed-bpm'),
   offset: document.getElementById('ed-offset'),
   noteSpeed: document.getElementById('ed-note-speed'),
-  noteSpeedVal: document.getElementById('ed-note-speed-val'),
+  noteSpeedNum: document.getElementById('ed-note-speed-num'),
   measures: document.getElementById('ed-measures'),
   jacketBox: document.getElementById('ed-jacket-box'),
   jacketStatus: document.getElementById('ed-jacket-status'),
@@ -50,7 +74,47 @@ const el = {
   timePos: document.getElementById('ed-time-pos'),
   msg: document.getElementById('ed-msg'),
   btnClear: document.getElementById('ed-btn-clear'),
+  selCard: document.getElementById('ed-selection-card'),
+  selTitle: document.getElementById('ed-sel-title'),
+  selSingle: document.getElementById('ed-sel-single'),
+  selMulti: document.getElementById('ed-sel-multi'),
+  selType: document.getElementById('ed-sel-type'),
+  selAbove: document.getElementById('ed-sel-above'),
+  selSpeed: document.getElementById('ed-sel-speed'),
+  selLane: document.getElementById('ed-sel-lane'),
+  selBeat: document.getElementById('ed-sel-beat'),
+  selLenRow: document.getElementById('ed-sel-len-row'),
+  selLen: document.getElementById('ed-sel-len'),
+  bulkSpeed: document.getElementById('ed-bulk-speed'),
+  btnBulkSpeed: document.getElementById('ed-btn-bulk-speed'),
+  selCopy: document.getElementById('ed-sel-copy'),
+  selPaste: document.getElementById('ed-sel-paste'),
+  selFlip: document.getElementById('ed-sel-flip'),
+  selDelete: document.getElementById('ed-sel-delete'),
+  rightLineTitle: document.getElementById('ed-right-line-title'),
+  evStartBeat: document.getElementById('ed-ev-start-beat'),
+  evEndBeat: document.getElementById('ed-ev-end-beat'),
+  evUseCur: document.getElementById('ed-ev-use-cur'),
+  evX: document.getElementById('ed-ev-x'),
+  evY: document.getElementById('ed-ev-y'),
+  evRot: document.getElementById('ed-ev-rot'),
+  evAlpha: document.getElementById('ed-ev-alpha'),
+  evEaseType: document.getElementById('ed-ev-ease-type'),
+  evEaseDir: document.getElementById('ed-ev-ease-dir'),
+  evSave: document.getElementById('ed-ev-save'),
+  evCancel: document.getElementById('ed-ev-cancel'),
+  evList: document.getElementById('ed-ev-list'),
 };
+
+function createEmptyLine(index, y = DEFAULT_LINE_Y) {
+  return {
+    name: `Line ${index + 1}`,
+    noteSpeed: DEFAULT_NOTE_SPEED,
+    baseY: y,
+    events: [],
+    notes: [],
+  };
+}
 
 const state = {
   tool: 'tap',
@@ -62,7 +126,6 @@ const state = {
   currentBeat: 0,
   bpm: 128,
   offsetMs: 0,
-  noteSpeed: 1.0,
   manualMeasures: 16,
   meta: {
     title: 'New Chart',
@@ -70,16 +133,22 @@ const state = {
     charter: 'Editor',
     difficulty: 'IN Lv.12',
   },
-  notes: [], // { id, type, lane, beat, endBeat }
+  lines: [createEmptyLine(0, DEFAULT_LINE_Y)],
+  activeLineIndex: 0,
+  editingEvIndex: -1,
   nextId: 1,
+  selectedIds: new Set(),
+  clipboard: [],
   undoStack: [],
   redoStack: [],
   audioAsset: null,
   jacketAsset: null,
   jacketUrl: null,
   hoverCell: null,
-  holdDraft: null, // { lane, startBeat, endBeat, existingId }
-  scrollDrag: null, // { startY, startBeat }
+  holdDraft: null,
+  dragMove: null,
+  boxSelect: null,
+  scrollDrag: null,
   minimapDragging: false,
   isPlaying: false,
   lastPlayedBeat: 0,
@@ -89,6 +158,17 @@ const state = {
   miniH: 600,
   dpr: 1,
 };
+
+function getActiveLine() {
+  if (!state.lines[state.activeLineIndex]) {
+    state.activeLineIndex = 0;
+  }
+  return state.lines[state.activeLineIndex];
+}
+
+function getNotes() {
+  return getActiveLine().notes;
+}
 
 function beatToSec(beat) {
   return beat * (60 / state.bpm);
@@ -137,31 +217,42 @@ function showMsg(text, isError = false) {
 }
 
 function pushHistory() {
-  state.undoStack.push(JSON.stringify(state.notes));
+  state.undoStack.push(
+    JSON.stringify({ lines: state.lines, activeLineIndex: state.activeLineIndex })
+  );
   if (state.undoStack.length > 80) state.undoStack.shift();
   state.redoStack = [];
   saveDraft();
 }
 
-function undo() {
-  if (state.undoStack.length === 0) return;
-  state.redoStack.push(JSON.stringify(state.notes));
-  state.notes = JSON.parse(state.undoStack.pop());
+function restoreSnapshot(snap) {
+  state.lines = snap.lines;
+  state.activeLineIndex = Math.max(0, Math.min(state.lines.length - 1, snap.activeLineIndex || 0));
+  state.selectedIds.clear();
+  state.editingEvIndex = -1;
   updateStatusUI();
   saveDraft();
+}
+
+function undo() {
+  if (state.undoStack.length === 0) return;
+  state.redoStack.push(
+    JSON.stringify({ lines: state.lines, activeLineIndex: state.activeLineIndex })
+  );
+  restoreSnapshot(JSON.parse(state.undoStack.pop()));
 }
 
 function redo() {
   if (state.redoStack.length === 0) return;
-  state.undoStack.push(JSON.stringify(state.notes));
-  state.notes = JSON.parse(state.redoStack.pop());
-  updateStatusUI();
-  saveDraft();
+  state.undoStack.push(
+    JSON.stringify({ lines: state.lines, activeLineIndex: state.activeLineIndex })
+  );
+  restoreSnapshot(JSON.parse(state.redoStack.pop()));
 }
 
 function persistEditorAssets() {
   saveEditorSession({
-    meta: { ...state.meta, offsetMs: state.offsetMs, noteSpeed: state.noteSpeed },
+    meta: { ...state.meta, offsetMs: state.offsetMs, noteSpeed: DEFAULT_NOTE_SPEED, speedScale: 10 },
     chart: buildExportChart(),
     audioAsset: state.audioAsset,
     jacketAsset: state.jacketAsset,
@@ -197,15 +288,82 @@ function saveDraft() {
       JSON.stringify({
         bpm: state.bpm,
         offsetMs: state.offsetMs,
-        noteSpeed: state.noteSpeed,
+        speedScale: 10,
+        coordScale: 100,
         manualMeasures: state.manualMeasures,
         meta: state.meta,
-        notes: state.notes,
+        activeLineIndex: state.activeLineIndex,
+        lines: state.lines,
       })
     );
   } catch {
     // Ignore storage errors
   }
+}
+
+function mergeLegacyEvents(moveEvents = [], rotateEvents = [], alphaEvents = [], migrateCoord = false) {
+  const map = new Map();
+  const getBucket = (startBeat, endBeat, easeType = 'linear', easeDir = 'inOut') => {
+    const key = `${startBeat}_${endBeat}_${easeType}_${easeDir}`;
+    if (!map.has(key)) {
+      map.set(key, { startBeat, endBeat, x: null, y: null, angle: null, alpha: null, easeType, easeDir });
+    }
+    return map.get(key);
+  };
+
+  for (const ev of moveEvents) {
+    const b = getBucket(ev.startBeat ?? 0, ev.endBeat ?? 4, ev.easeType || 'linear', ev.easeDir || 'inOut');
+    const ex = migrateCoord ? screenToX100(ev.endX ?? 0.5) : Number(ev.endX ?? 0);
+    const ey = migrateCoord ? screenToY100(ev.endY ?? 0.775) : Number(ev.endY ?? DEFAULT_LINE_Y);
+    const sx = migrateCoord ? screenToX100(ev.startX ?? 0.5) : Number(ev.startX ?? 0);
+    const sy = migrateCoord ? screenToY100(ev.startY ?? 0.775) : Number(ev.startY ?? DEFAULT_LINE_Y);
+    if (ex !== sx || ex !== 0) b.x = ex;
+    if (ey !== sy || ey !== DEFAULT_LINE_Y) b.y = ey;
+  }
+  for (const ev of rotateEvents) {
+    const b = getBucket(ev.startBeat ?? 0, ev.endBeat ?? 4, ev.easeType || 'linear', ev.easeDir || 'inOut');
+    b.angle = Number(ev.end ?? 0);
+  }
+  for (const ev of alphaEvents) {
+    const b = getBucket(ev.startBeat ?? 0, ev.endBeat ?? 4, ev.easeType || 'linear', ev.easeDir || 'inOut');
+    b.alpha = Number(ev.end ?? 1);
+  }
+
+  return Array.from(map.values())
+    .filter((e) => e.x !== null || e.y !== null || e.angle !== null || e.alpha !== null)
+    .sort((a, b) => a.startBeat - b.startBeat);
+}
+
+function normalizeLoadedLine(rawLine, idx, migrateCoord = false, migrateSpeed = false) {
+  const sp = Number(rawLine.noteSpeed) || DEFAULT_NOTE_SPEED;
+  const events = Array.isArray(rawLine.events)
+    ? rawLine.events.map((ev) => ({
+        startBeat: Number(ev.startBeat) || 0,
+        endBeat: Number(ev.endBeat ?? ev.startBeat ?? 4),
+        x: ev.x !== null && ev.x !== undefined ? Number(ev.x) : null,
+        y: ev.y !== null && ev.y !== undefined ? Number(ev.y) : null,
+        angle: ev.angle !== null && ev.angle !== undefined ? Number(ev.angle) : null,
+        alpha: ev.alpha !== null && ev.alpha !== undefined ? Number(ev.alpha) : null,
+        easeType: ev.easeType || 'linear',
+        easeDir: ev.easeDir || 'inOut',
+      }))
+    : mergeLegacyEvents(rawLine.moveEvents, rawLine.rotateEvents, rawLine.alphaEvents, migrateCoord);
+
+  return {
+    name: rawLine.name || `Line ${idx + 1}`,
+    noteSpeed: migrateSpeed && sp <= 3.5 ? Math.round(sp * 10) : sp,
+    baseY: rawLine.baseY ?? DEFAULT_LINE_Y,
+    events,
+    notes: Array.isArray(rawLine.notes)
+      ? rawLine.notes.map((n) => ({
+          ...n,
+          lane: Math.max(0, Math.min(LANES - 1, Number(n.lane) || 0)),
+          above: n.above !== false,
+          customSpeed: n.customSpeed != null ? Number(n.customSpeed) : null,
+          id: state.nextId++,
+        }))
+      : [],
+  };
 }
 
 function loadDraft() {
@@ -215,23 +373,168 @@ function loadDraft() {
     const d = JSON.parse(raw);
     if (d.bpm) state.bpm = Number(d.bpm) || 128;
     if (d.offsetMs !== undefined) state.offsetMs = Number(d.offsetMs) || 0;
-    if (d.noteSpeed) state.noteSpeed = Number(d.noteSpeed) || 1.0;
     if (d.manualMeasures) state.manualMeasures = Math.max(4, Number(d.manualMeasures) || 16);
     if (d.meta) state.meta = { ...state.meta, ...d.meta };
-    if (Array.isArray(d.notes)) {
-      state.notes = d.notes.map((n) => ({
-        ...n,
-        lane: Math.max(0, Math.min(LANES - 1, Number(n.lane) || 0)),
-        id: state.nextId++,
-      }));
+
+    if (Array.isArray(d.lines) && d.lines.length > 0) {
+      const migrateCoord = d.coordScale !== 100;
+      const migrateSpeed = d.speedScale !== 10;
+      state.lines = d.lines.map((l, idx) => normalizeLoadedLine(l, idx, migrateCoord, migrateSpeed));
+      state.activeLineIndex = Math.max(0, Math.min(state.lines.length - 1, Number(d.activeLineIndex) || 0));
+    } else if (Array.isArray(d.notes)) {
+      const sp = Number(d.noteSpeed) || DEFAULT_NOTE_SPEED;
+      const migratedSp = !d.speedScale && sp <= 3.5 ? Math.round(sp * 10) : sp;
+      state.lines = [
+        normalizeLoadedLine({ name: 'Line 1', noteSpeed: migratedSp, notes: d.notes }, 0, true, false),
+      ];
+      state.activeLineIndex = 0;
     }
   } catch {
     // Ignore parse errors
   }
 }
 
-function sortNotes() {
-  state.notes.sort((a, b) => a.beat - b.beat || a.lane - b.lane);
+function sortNotes(line = getActiveLine()) {
+  line.notes.sort((a, b) => a.beat - b.beat || a.lane - b.lane);
+}
+
+function getSelectedNotes() {
+  return getNotes().filter((n) => state.selectedIds.has(n.id));
+}
+
+function updateLineTabsUI() {
+  el.lineTabs.innerHTML = '';
+  state.lines.forEach((line, idx) => {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = `ed-line-tab${idx === state.activeLineIndex ? ' active' : ''}`;
+    btn.textContent = `${line.name} (${line.notes.length})`;
+    btn.addEventListener('click', () => {
+      state.activeLineIndex = idx;
+      state.selectedIds.clear();
+      state.editingEvIndex = -1;
+      updateStatusUI();
+    });
+    el.lineTabs.appendChild(btn);
+  });
+  el.btnDelLine.disabled = state.lines.length <= 1;
+}
+
+function updateSelectionUI() {
+  const selected = getSelectedNotes();
+  if (selected.length === 0) {
+    el.selCard.classList.add('hidden');
+    return;
+  }
+  el.selCard.classList.remove('hidden');
+
+  if (selected.length === 1) {
+    const n = selected[0];
+    el.selTitle.textContent = '選択ノーツ編集 (1個)';
+    el.selSingle.classList.remove('hidden');
+    el.selMulti.classList.add('hidden');
+    el.selType.value = n.type;
+    el.selAbove.value = n.above === false ? 'false' : 'true';
+    el.selSpeed.value = n.customSpeed != null ? String(n.customSpeed) : '';
+    el.selLane.value = String(n.lane);
+    el.selBeat.value = String(Number(n.beat.toFixed(3)));
+    if (n.type === 'hold') {
+      el.selLenRow.classList.remove('hidden');
+      el.selLen.value = String(Number((n.endBeat - n.beat).toFixed(3)));
+    } else {
+      el.selLenRow.classList.add('hidden');
+    }
+  } else {
+    el.selTitle.textContent = `範囲選択中 (${selected.length}個)`;
+    el.selSingle.classList.add('hidden');
+    el.selMulti.classList.remove('hidden');
+    el.bulkSpeed.value = '';
+  }
+}
+
+function syncEventFormFields() {
+  el.evEaseDir.disabled = el.evEaseType.value === 'linear';
+  el.evSave.textContent = state.editingEvIndex >= 0 ? 'イベント更新' : 'イベント追加';
+}
+
+function clearEventForm() {
+  el.evX.value = '';
+  el.evY.value = '';
+  el.evRot.value = '';
+  el.evAlpha.value = '';
+  el.evEaseType.value = 'linear';
+  el.evEaseDir.value = 'inOut';
+  syncEventFormFields();
+}
+
+function loadEventIntoForm(ev) {
+  el.evStartBeat.value = String(ev.startBeat ?? 0);
+  el.evEndBeat.value = String(ev.endBeat ?? 4);
+  el.evX.value = ev.x !== null && ev.x !== undefined ? String(ev.x) : '';
+  el.evY.value = ev.y !== null && ev.y !== undefined ? String(ev.y) : '';
+  el.evRot.value = ev.angle !== null && ev.angle !== undefined ? String(ev.angle) : '';
+  el.evAlpha.value = ev.alpha !== null && ev.alpha !== undefined ? String(ev.alpha) : '';
+  el.evEaseType.value = ev.easeType || 'linear';
+  el.evEaseDir.value = ev.easeDir || 'inOut';
+  syncEventFormFields();
+}
+
+function updateEventsUI() {
+  const line = getActiveLine();
+  el.rightLineTitle.textContent = `判定線モーション (${line.name})`;
+  syncEventFormFields();
+
+  const arr = line.events;
+  arr.sort((a, b) => a.startBeat - b.startBeat);
+  el.evList.innerHTML = '';
+
+  if (arr.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'ed-note-hint';
+    empty.textContent = 'イベントがありません（初期位置 X:0, Y:-55 を維持）';
+    el.evList.appendChild(empty);
+    return;
+  }
+
+  arr.forEach((ev, idx) => {
+    const row = document.createElement('div');
+    row.className = `ed-ev-item${idx === state.editingEvIndex ? ' active' : ''}`;
+    const easeLabel = ev.easeType === 'linear' ? 'Linear' : `${ev.easeType}/${ev.easeDir}`;
+    const parts = [];
+    if (ev.x !== null && ev.x !== undefined) parts.push(`X:${ev.x}`);
+    if (ev.y !== null && ev.y !== undefined) parts.push(`Y:${ev.y}`);
+    if (ev.angle !== null && ev.angle !== undefined) parts.push(`角:${ev.angle}°`);
+    if (ev.alpha !== null && ev.alpha !== undefined) parts.push(`透:${ev.alpha}`);
+
+    const txt = document.createElement('span');
+    txt.className = 'ed-ev-item-text';
+    txt.textContent = `${ev.startBeat}-${ev.endBeat}拍 ${parts.join(' ')} [${easeLabel}]`;
+
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'ed-ev-del';
+    del.textContent = '×';
+    del.addEventListener('click', (e) => {
+      e.stopPropagation();
+      pushHistory();
+      arr.splice(idx, 1);
+      if (state.editingEvIndex === idx) {
+        state.editingEvIndex = -1;
+        clearEventForm();
+      }
+      updateStatusUI();
+    });
+
+    row.addEventListener('click', () => {
+      state.editingEvIndex = idx;
+      loadEventIntoForm(ev);
+      updateEventsUI();
+    });
+
+    row.appendChild(txt);
+    row.appendChild(del);
+    el.evList.appendChild(row);
+  });
 }
 
 function applyJacketAsset(jacketAsset) {
@@ -266,14 +569,19 @@ function applyJacketAsset(jacketAsset) {
 }
 
 function updateStatusUI() {
+  const line = getActiveLine();
+  const totalNotes = state.lines.reduce((sum, l) => sum + l.notes.length, 0);
+
   el.title.value = state.meta.title || 'New Chart';
   el.composer.value = state.meta.composer || 'Unknown';
   el.difficulty.value = state.meta.difficulty || 'IN Lv.12';
   el.bpm.value = String(state.bpm);
   el.offset.value = String(state.offsetMs);
-  el.noteSpeed.value = String(state.noteSpeed);
-  el.noteSpeedVal.textContent = state.noteSpeed.toFixed(1);
-  el.noteCount.textContent = String(state.notes.length);
+  el.noteSpeed.value = String(Math.max(1, Math.min(50, line.noteSpeed)));
+  el.noteSpeedNum.value = String(line.noteSpeed);
+  el.zoom.value = String(Math.max(48, Math.min(220, state.pxPerBeat)));
+  el.zoomNum.value = String(state.pxPerBeat);
+  el.noteCount.textContent = `${line.notes.length} / ${totalNotes}`;
 
   if (audio.hasAudio()) {
     const dur = audio.getDuration();
@@ -296,40 +604,120 @@ function updateStatusUI() {
   el.btnMetro.classList.toggle('active', state.metronome);
   el.btnUndo.disabled = state.undoStack.length === 0;
   el.btnRedo.disabled = state.redoStack.length === 0;
+
+  updateLineTabsUI();
+  updateSelectionUI();
+  updateEventsUI();
+}
+
+function compileLineEvents(line) {
+  const sorted = [...(line.events || [])].sort((a, b) => a.startBeat - b.startBeat);
+  let curX = 0;
+  let curY = line.baseY ?? DEFAULT_LINE_Y;
+  let curAngle = 0;
+  let curAlpha = 1;
+
+  const moveEvents = [];
+  const rotateEvents = [];
+  const alphaEvents = [];
+
+  for (const ev of sorted) {
+    const startTime = Number(beatToSec(ev.startBeat).toFixed(4));
+    const endTime = Number(beatToSec(ev.endBeat).toFixed(4));
+    const easing = formatEasingName(ev.easeType, ev.easeDir);
+
+    if (ev.x !== null || ev.y !== null) {
+      const nextX = ev.x !== null ? Number(ev.x) : curX;
+      const nextY = ev.y !== null ? Number(ev.y) : curY;
+      moveEvents.push({
+        startTime,
+        endTime,
+        startX: Number(x100ToScreen(curX).toFixed(4)),
+        endX: Number(x100ToScreen(nextX).toFixed(4)),
+        startY: Number(y100ToScreen(curY).toFixed(4)),
+        endY: Number(y100ToScreen(nextY).toFixed(4)),
+        easing,
+      });
+      curX = nextX;
+      curY = nextY;
+    }
+
+    if (ev.angle !== null) {
+      const nextAngle = Number(ev.angle);
+      rotateEvents.push({
+        startTime,
+        endTime,
+        start: curAngle,
+        end: nextAngle,
+        easing,
+      });
+      curAngle = nextAngle;
+    }
+
+    if (ev.alpha !== null) {
+      const nextAlpha = Math.max(0, Math.min(1, Number(ev.alpha)));
+      alphaEvents.push({
+        startTime,
+        endTime,
+        start: curAlpha,
+        end: nextAlpha,
+        easing,
+      });
+      curAlpha = nextAlpha;
+    }
+  }
+
+  if (moveEvents.length === 0) {
+    const sx = Number(x100ToScreen(0).toFixed(4));
+    const sy = Number(y100ToScreen(line.baseY ?? DEFAULT_LINE_Y).toFixed(4));
+    moveEvents.push({
+      startTime: 0,
+      endTime: 1,
+      startX: sx,
+      endX: sx,
+      startY: sy,
+      endY: sy,
+      easing: 'linear',
+    });
+  }
+
+  return { moveEvents, rotateEvents, alphaEvents };
 }
 
 function buildExportChart() {
-  sortNotes();
   return {
     bpm: state.bpm,
     offsetMs: state.offsetMs,
-    noteSpeed: state.noteSpeed,
-    judgeLines: [
-      {
-        moveEvents: [
-          { startTime: 0, endTime: 1, startX: 0.5, endX: 0.5, startY: FIXED_LINE_Y, endY: FIXED_LINE_Y, easing: 'linear' },
-        ],
-        rotateEvents: [
-          { startTime: 0, endTime: 1, start: 0, end: 0, easing: 'linear' },
-        ],
-        alphaEvents: [
-          { startTime: 0, endTime: 1, start: 1, end: 1, easing: 'linear' },
-        ],
-        speedEvents: [{ startTime: 0, endTime: 9999, value: 1.0 }],
-        notes: state.notes.map((n) => {
+    noteSpeed: DEFAULT_NOTE_SPEED,
+    speedScale: 10,
+    judgeLines: state.lines.map((line) => {
+      sortNotes(line);
+      const lineRatio = (line.noteSpeed || DEFAULT_NOTE_SPEED) / DEFAULT_NOTE_SPEED;
+      const compiled = compileLineEvents(line);
+      return {
+        name: line.name,
+        noteSpeed: line.noteSpeed,
+        moveEvents: compiled.moveEvents,
+        rotateEvents: compiled.rotateEvents,
+        alphaEvents: compiled.alphaEvents,
+        speedEvents: [{ startTime: 0, endTime: 9999, value: Number(lineRatio.toFixed(4)) }],
+        notes: line.notes.map((n) => {
           const base = {
             type: n.type,
             time: Number(beatToSec(n.beat).toFixed(4)),
             positionX: Number(laneToPosX(n.lane).toFixed(4)),
-            above: true,
+            above: n.above !== false,
           };
           if (n.type === 'hold') {
             base.holdDuration = Number(Math.max(0.05, beatToSec(n.endBeat - n.beat)).toFixed(4));
           }
+          if (n.customSpeed != null && Number.isFinite(n.customSpeed)) {
+            base.speed = Number((n.customSpeed / (line.noteSpeed || DEFAULT_NOTE_SPEED)).toFixed(4));
+          }
           return base;
         }),
-      },
-    ],
+      };
+    }),
   };
 }
 
@@ -348,7 +736,7 @@ function exportPhi() {
   try {
     const chart = buildExportChart();
     const { blob, bytes } = packPhi({
-      meta: { ...state.meta, offsetMs: state.offsetMs, noteSpeed: state.noteSpeed },
+      meta: { ...state.meta, offsetMs: state.offsetMs, noteSpeed: DEFAULT_NOTE_SPEED, speedScale: 10 },
       chart,
       audioBytes: state.audioAsset?.bytes || null,
       audioMime: state.audioAsset?.mime || 'audio/mpeg',
@@ -359,10 +747,11 @@ function exportPhi() {
     });
     const safe = (state.meta.title || 'chart').replace(/[\\/:*?"<>|]/g, '_').trim() || 'chart';
     downloadBlob(blob, `${safe}.phi`);
+    const totalNotes = state.lines.reduce((sum, l) => sum + l.notes.length, 0);
     const sizeMb = (bytes.byteLength / (1024 * 1024)).toFixed(2);
     const audioInfo = state.audioAsset?.bytes ? '音源あり' : '音源なし';
     const jacketInfo = state.jacketAsset?.bytes ? 'ジャケットあり' : 'ジャケットなし';
-    showMsg(`「${safe}.phi」を保存しました（${state.notes.length} notes / ${audioInfo} / ${jacketInfo} / ${sizeMb}MB）。`);
+    showMsg(`「${safe}.phi」保存 (${state.lines.length}線 / ${totalNotes} notes / ${audioInfo} / ${jacketInfo} / ${sizeMb}MB)`);
   } catch (err) {
     showMsg(err.message || '.phi の保存に失敗しました。', true);
   }
@@ -370,7 +759,7 @@ function exportPhi() {
 
 function exportJson() {
   const chart = buildExportChart();
-  const payload = { meta: { ...state.meta, offsetMs: state.offsetMs, noteSpeed: state.noteSpeed }, ...chart };
+  const payload = { meta: { ...state.meta, offsetMs: state.offsetMs, noteSpeed: DEFAULT_NOTE_SPEED, speedScale: 10 }, ...chart };
   const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
   const safe = (state.meta.title || 'chart').replace(/[\\/:*?"<>|]/g, '_').trim() || 'chart';
   downloadBlob(blob, `${safe}.json`);
@@ -382,32 +771,88 @@ function importChartObject(chartObj, metaObj = {}) {
   if (metaObj.composer) state.meta.composer = metaObj.composer;
   if (metaObj.difficulty) state.meta.difficulty = metaObj.difficulty;
   if (chartObj.bpm) state.bpm = Number(chartObj.bpm) || state.bpm;
-  if (chartObj.noteSpeed) state.noteSpeed = Number(chartObj.noteSpeed) || state.noteSpeed;
-  else if (metaObj.noteSpeed) state.noteSpeed = Number(metaObj.noteSpeed) || state.noteSpeed;
+
+  const rawGlobalSp = Number(chartObj.noteSpeed ?? metaObj.noteSpeed ?? DEFAULT_NOTE_SPEED);
+  const isLegacy = chartObj.speedScale !== 10 && metaObj.speedScale !== 10 && rawGlobalSp <= 3.5;
+  const globalSp = isLegacy ? Math.round(rawGlobalSp * 10) : rawGlobalSp;
+
   if (chartObj.offsetMs !== undefined) state.offsetMs = Number(chartObj.offsetMs) || 0;
   else if (metaObj.offsetMs !== undefined) state.offsetMs = Number(metaObj.offsetMs) || 0;
 
   pushHistory();
-  const imported = [];
-  for (const line of chartObj.judgeLines || []) {
-    for (const n of line.notes || []) {
+  const importedLines = (chartObj.judgeLines || []).map((rawLine, idx) => {
+    const spEventVal = Number(rawLine.speedEvents?.[0]?.value);
+    const lineSp = rawLine.noteSpeed
+      ? Number(rawLine.noteSpeed)
+      : Number.isFinite(spEventVal) && spEventVal > 0
+        ? Math.round(globalSp * spEventVal * 10) / 10
+        : globalSp;
+
+    const moveEvents = (rawLine.moveEvents || []).map((ev) => ({
+      startBeat: Math.round(secToBeat(Number(ev.startTime || 0)) * 100) / 100,
+      endBeat: Math.round(secToBeat(Number(ev.endTime ?? ev.startTime ?? 1)) * 100) / 100,
+      startX: screenToX100(ev.startX ?? 0.5),
+      endX: screenToX100(ev.endX ?? 0.5),
+      startY: screenToY100(ev.startY ?? 0.775),
+      endY: screenToY100(ev.endY ?? 0.775),
+      ...parseEasingName(ev.easing),
+    }));
+
+    const rotateEvents = (rawLine.rotateEvents || []).map((ev) => ({
+      startBeat: Math.round(secToBeat(Number(ev.startTime || 0)) * 100) / 100,
+      endBeat: Math.round(secToBeat(Number(ev.endTime ?? ev.startTime ?? 1)) * 100) / 100,
+      start: Number(ev.start ?? 0),
+      end: Number(ev.end ?? 0),
+      ...parseEasingName(ev.easing),
+    }));
+
+    const alphaEvents = (rawLine.alphaEvents || []).map((ev) => ({
+      startBeat: Math.round(secToBeat(Number(ev.startTime || 0)) * 100) / 100,
+      endBeat: Math.round(secToBeat(Number(ev.endTime ?? ev.startTime ?? 1)) * 100) / 100,
+      start: Number(ev.start ?? 1),
+      end: Number(ev.end ?? 1),
+      ...parseEasingName(ev.easing),
+    }));
+
+    const notes = (rawLine.notes || []).map((n) => {
       const beat = snapBeat(secToBeat(Number(n.time) || 0));
       const lane = posXToLane(Number(n.positionX ?? 0));
       const type = ['tap', 'drag', 'flick', 'hold'].includes(n.type) ? n.type : 'tap';
       const durBeats = type === 'hold'
         ? Math.max(4 / state.snapDiv, snapBeat(secToBeat(Number(n.holdDuration ?? n.duration ?? 0.4))))
         : 0;
-      imported.push({
+      const customSpeed =
+        n.speed != null && Math.abs(Number(n.speed) - 1.0) > 0.001
+          ? Math.round(Number(n.speed) * lineSp * 10) / 10
+          : null;
+      return {
         id: state.nextId++,
         type,
         lane,
         beat,
         endBeat: type === 'hold' ? beat + durBeats : beat,
-      });
-    }
-  }
-  state.notes = imported;
-  sortNotes();
+        above: n.above !== false,
+        customSpeed,
+      };
+    });
+
+    return normalizeLoadedLine(
+      {
+        name: rawLine.name || `Line ${idx + 1}`,
+        noteSpeed: lineSp,
+        moveEvents,
+        rotateEvents,
+        alphaEvents,
+        notes,
+      },
+      idx
+    );
+  });
+
+  state.lines = importedLines.length > 0 ? importedLines : [createEmptyLine(0, DEFAULT_LINE_Y)];
+  state.activeLineIndex = 0;
+  state.selectedIds.clear();
+  state.editingEvIndex = -1;
   saveDraft();
 }
 
@@ -490,24 +935,126 @@ function clientToCell(clientX, clientY) {
   const lane = Math.round(Math.max(0, Math.min(LANES - 1, snappedLane)) * 100) / 100;
   const rawBeat = state.currentBeat + (g.playheadY - y) / state.pxPerBeat;
   const beat = clampBeat(snapBeat(rawBeat));
-  return { lane, beat, rawBeat, rawLane };
+  return { lane, beat, rawBeat, rawLane, x, y };
 }
 
-function findNoteAt(rawLane, beat) {
-  const tol = (4 / state.snapDiv) * 0.45;
-  return state.notes.findIndex(
+function findNoteAt(rawLane, rawBeat) {
+  const notes = getNotes();
+  const beatTol = Math.max(0.12, 10 / state.pxPerBeat);
+  return notes.findIndex(
     (n) =>
       Math.abs(n.lane - rawLane) <= 0.45 &&
-      (Math.abs(n.beat - beat) <= tol ||
-        (n.type === 'hold' && beat >= n.beat - tol && beat <= n.endBeat + tol))
+      (Math.abs(n.beat - rawBeat) <= beatTol ||
+        (n.type === 'hold' && rawBeat >= n.beat - beatTol && rawBeat <= n.endBeat + beatTol))
   );
 }
 
 function findHoldTailAt(rawLane, rawBeat) {
   const beatTol = 12 / state.pxPerBeat;
-  return state.notes.find(
+  return getNotes().find(
     (n) => n.type === 'hold' && Math.abs(n.lane - rawLane) <= 0.45 && Math.abs(n.endBeat - rawBeat) <= beatTol
   );
+}
+
+function placeNoteAtCursor(type) {
+  if (!state.hoverCell || state.isPlaying) return;
+  const notes = getNotes();
+  const cell = state.hoverCell;
+  const exactIdx = notes.findIndex(
+    (n) => Math.abs(n.lane - cell.lane) < 0.01 && Math.abs(n.beat - cell.beat) < 0.001
+  );
+
+  pushHistory();
+  if (exactIdx !== -1) {
+    if (notes[exactIdx].type === type) {
+      notes.splice(exactIdx, 1);
+      state.selectedIds.clear();
+      updateStatusUI();
+      return;
+    }
+    notes[exactIdx].type = type;
+    notes[exactIdx].endBeat = notes[exactIdx].beat;
+    state.selectedIds = new Set([notes[exactIdx].id]);
+  } else {
+    const newNote = {
+      id: state.nextId++,
+      type,
+      lane: cell.lane,
+      beat: cell.beat,
+      endBeat: cell.beat,
+      above: true,
+      customSpeed: null,
+    };
+    notes.push(newNote);
+    sortNotes();
+    state.selectedIds = new Set([newNote.id]);
+  }
+
+  audio.unlock();
+  audio.playSe(type, { enabled: true, volume: 0.6 });
+  updateStatusUI();
+}
+
+function copySelected() {
+  const selected = getSelectedNotes();
+  if (selected.length === 0) return;
+  const minBeat = Math.min(...selected.map((n) => n.beat));
+  state.clipboard = selected.map((n) => ({
+    type: n.type,
+    lane: n.lane,
+    beatOffset: n.beat - minBeat,
+    durationBeats: n.type === 'hold' ? n.endBeat - n.beat : 0,
+    above: n.above !== false,
+    customSpeed: n.customSpeed ?? null,
+  }));
+  showMsg(`${state.clipboard.length} 個のノーツをコピーしました。`);
+}
+
+function pasteClipboard() {
+  if (state.clipboard.length === 0) return;
+  const notes = getNotes();
+  const baseBeat = state.hoverCell ? state.hoverCell.beat : snapBeat(state.currentBeat);
+  pushHistory();
+  const newIds = new Set();
+  for (const c of state.clipboard) {
+    const beat = clampBeat(baseBeat + c.beatOffset);
+    const endBeat = c.type === 'hold' ? clampBeat(beat + Math.max(4 / state.snapDiv, c.durationBeats)) : beat;
+    const item = {
+      id: state.nextId++,
+      type: c.type,
+      lane: c.lane,
+      beat,
+      endBeat,
+      above: c.above !== false,
+      customSpeed: c.customSpeed ?? null,
+    };
+    notes.push(item);
+    newIds.add(item.id);
+  }
+  sortNotes();
+  state.selectedIds = newIds;
+  updateStatusUI();
+  showMsg(`${state.clipboard.length} 個のノーツを貼り付けました。`);
+}
+
+function deleteSelected() {
+  if (state.selectedIds.size === 0) return;
+  const line = getActiveLine();
+  pushHistory();
+  line.notes = line.notes.filter((n) => !state.selectedIds.has(n.id));
+  state.selectedIds.clear();
+  updateStatusUI();
+}
+
+function flipSelected() {
+  const selected = getSelectedNotes();
+  if (selected.length === 0) return;
+  pushHistory();
+  for (const n of selected) {
+    n.lane = Math.round((LANES - 1 - n.lane) * 100) / 100;
+  }
+  sortNotes();
+  updateStatusUI();
 }
 
 function togglePlay() {
@@ -549,124 +1096,267 @@ function resizeCanvas() {
 canvas.addEventListener('contextmenu', (e) => e.preventDefault());
 
 canvas.addEventListener('pointerdown', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const cx = e.clientX - rect.left;
+  const cy = e.clientY - rect.top;
+
+  if (e.button === 2) {
+    state.boxSelect = { startX: cx, startY: cy, curX: cx, curY: cy, additive: e.shiftKey };
+    return;
+  }
+
   const cell = clientToCell(e.clientX, e.clientY);
   if (!cell) {
-    // Touch/drag outside lanes scrolls timeline
     state.scrollDrag = { startY: e.clientY, startBeat: state.currentBeat };
     return;
   }
 
-  if (e.button === 2 || state.tool === 'erase') {
-    const idx = findNoteAt(cell.rawLane, cell.beat);
-    if (idx !== -1) {
-      pushHistory();
-      state.notes.splice(idx, 1);
-      updateStatusUI();
+  if (e.pointerType === 'touch') {
+    if (state.tool === 'erase') {
+      const idx = findNoteAt(cell.rawLane, cell.rawBeat);
+      if (idx !== -1) {
+        pushHistory();
+        getNotes().splice(idx, 1);
+        updateStatusUI();
+      }
+      return;
     }
-    return;
-  }
-
-  // Allow resizing an existing Hold's tail directly
-  const tailHold = findHoldTailAt(cell.rawLane, cell.rawBeat);
-  if (tailHold) {
-    state.holdDraft = {
-      lane: tailHold.lane,
-      startBeat: tailHold.beat,
-      endBeat: tailHold.endBeat,
-      existingId: tailHold.id,
-    };
-    return;
-  }
-
-  if (state.tool === 'hold') {
-    const step = 4 / state.snapDiv;
-    state.holdDraft = {
-      lane: cell.lane,
-      startBeat: cell.beat,
-      endBeat: clampBeat(cell.beat + step),
-      existingId: null,
-    };
-    return;
-  }
-
-  const exactIdx = state.notes.findIndex(
-    (n) => Math.abs(n.lane - cell.lane) < 0.01 && Math.abs(n.beat - cell.beat) < 0.001
-  );
-  pushHistory();
-  if (exactIdx !== -1) {
-    if (state.notes[exactIdx].type === state.tool) {
-      state.notes.splice(exactIdx, 1);
-    } else {
-      state.notes[exactIdx].type = state.tool;
-      state.notes[exactIdx].endBeat = state.notes[exactIdx].beat;
-      audio.unlock();
-      audio.playSe(state.tool, { enabled: true, volume: 0.6 });
+    const tailHold = findHoldTailAt(cell.rawLane, cell.rawBeat);
+    if (tailHold) {
+      state.holdDraft = {
+        lane: tailHold.lane,
+        startBeat: tailHold.beat,
+        endBeat: tailHold.endBeat,
+        existingId: tailHold.id,
+        keyCode: null,
+      };
+      return;
     }
-  } else {
-    state.notes.push({
-      id: state.nextId++,
-      type: state.tool,
-      lane: cell.lane,
-      beat: cell.beat,
-      endBeat: cell.beat,
-    });
-    sortNotes();
-    audio.unlock();
-    audio.playSe(state.tool, { enabled: true, volume: 0.6 });
+    if (state.tool === 'hold') {
+      const step = 4 / state.snapDiv;
+      state.holdDraft = {
+        lane: cell.lane,
+        startBeat: cell.beat,
+        endBeat: clampBeat(cell.beat + step),
+        existingId: null,
+        keyCode: null,
+      };
+      return;
+    }
+    state.hoverCell = cell;
+    placeNoteAtCursor(state.tool);
+    return;
   }
-  updateStatusUI();
+
+  if (e.button === 0) {
+    if (state.tool === 'erase') {
+      const idx = findNoteAt(cell.rawLane, cell.rawBeat);
+      if (idx !== -1) {
+        pushHistory();
+        getNotes().splice(idx, 1);
+        state.selectedIds.clear();
+        updateStatusUI();
+      }
+      return;
+    }
+
+    const tailHold = findHoldTailAt(cell.rawLane, cell.rawBeat);
+    if (tailHold) {
+      state.selectedIds = new Set([tailHold.id]);
+      state.holdDraft = {
+        lane: tailHold.lane,
+        startBeat: tailHold.beat,
+        endBeat: tailHold.endBeat,
+        existingId: tailHold.id,
+        keyCode: null,
+      };
+      updateSelectionUI();
+      return;
+    }
+
+    const hitIdx = findNoteAt(cell.rawLane, cell.rawBeat);
+    if (hitIdx !== -1) {
+      const target = getNotes()[hitIdx];
+      if (e.shiftKey) {
+        if (state.selectedIds.has(target.id)) state.selectedIds.delete(target.id);
+        else state.selectedIds.add(target.id);
+      } else {
+        if (!state.selectedIds.has(target.id)) {
+          state.selectedIds = new Set([target.id]);
+        }
+        const selectedItems = getSelectedNotes().map((n) => ({
+          id: n.id,
+          origLane: n.lane,
+          origBeat: n.beat,
+          origEndBeat: n.endBeat,
+        }));
+        state.dragMove = {
+          items: selectedItems,
+          anchorRawLane: cell.rawLane,
+          anchorRawBeat: cell.rawBeat,
+          moved: false,
+        };
+      }
+      updateSelectionUI();
+      return;
+    }
+
+    if (state.selectedIds.size > 0) {
+      state.selectedIds.clear();
+      updateSelectionUI();
+    }
+  }
 });
 
 canvas.addEventListener('pointermove', (e) => {
+  const rect = canvas.getBoundingClientRect();
+  const cx = e.clientX - rect.left;
+  const cy = e.clientY - rect.top;
+
+  if (state.boxSelect) {
+    state.boxSelect.curX = cx;
+    state.boxSelect.curY = cy;
+    return;
+  }
   if (state.scrollDrag) {
     const dy = e.clientY - state.scrollDrag.startY;
     state.currentBeat = clampBeat(state.scrollDrag.startBeat + dy / state.pxPerBeat);
     return;
   }
+
   const cell = clientToCell(e.clientX, e.clientY);
   state.hoverCell = cell;
+
+  if (state.dragMove && cell) {
+    const stepBeat = 4 / state.snapDiv;
+    let dLane = Math.round((cell.rawLane - state.dragMove.anchorRawLane) / state.laneSnap) * state.laneSnap;
+    let dBeat = Math.round((cell.rawBeat - state.dragMove.anchorRawBeat) / stepBeat) * stepBeat;
+
+    const items = state.dragMove.items;
+    const minOrigLane = Math.min(...items.map((it) => it.origLane));
+    const maxOrigLane = Math.max(...items.map((it) => it.origLane));
+    const minOrigBeat = Math.min(...items.map((it) => it.origBeat));
+    const maxOrigEndBeat = Math.max(...items.map((it) => it.origEndBeat));
+    const maxAllowedBeat = audio.hasAudio() ? getSongEndBeat() : getTotalBeats();
+
+    dLane = Math.max(-minOrigLane, Math.min(LANES - 1 - maxOrigLane, dLane));
+    dBeat = Math.max(-minOrigBeat, Math.min(maxAllowedBeat - maxOrigEndBeat, dBeat));
+
+    if (Math.abs(dLane) > 0.001 || Math.abs(dBeat) > 0.001 || state.dragMove.moved) {
+      if (!state.dragMove.moved && (Math.abs(dLane) > 0.001 || Math.abs(dBeat) > 0.001)) {
+        pushHistory();
+        state.dragMove.moved = true;
+      }
+      const notes = getNotes();
+      for (const it of items) {
+        const target = notes.find((n) => n.id === it.id);
+        if (!target) continue;
+        target.lane = Math.round((it.origLane + dLane) * 100) / 100;
+        const dur = it.origEndBeat - it.origBeat;
+        target.beat = Math.max(0, it.origBeat + dBeat);
+        target.endBeat = target.type === 'hold' ? Math.max(target.beat, target.beat + dur) : target.beat;
+      }
+      updateSelectionUI();
+    }
+    return;
+  }
+
   if (state.holdDraft && cell) {
     const step = 4 / state.snapDiv;
     state.holdDraft.endBeat = clampBeat(Math.max(state.holdDraft.startBeat + step, cell.beat));
   }
 });
 
-window.addEventListener('pointerup', () => {
-  state.scrollDrag = null;
-  state.minimapDragging = false;
+const finalizeHoldDraft = () => {
   if (!state.holdDraft) return;
   const d = state.holdDraft;
   state.holdDraft = null;
   if (d.endBeat <= d.startBeat) return;
 
+  const notes = getNotes();
   pushHistory();
   if (d.existingId !== null) {
-    const target = state.notes.find((n) => n.id === d.existingId);
+    const target = notes.find((n) => n.id === d.existingId);
     if (target) target.endBeat = d.endBeat;
   } else {
-    state.notes.push({
+    const item = {
       id: state.nextId++,
       type: 'hold',
       lane: d.lane,
       beat: d.startBeat,
       endBeat: d.endBeat,
-    });
+      above: true,
+      customSpeed: null,
+    };
+    notes.push(item);
     sortNotes();
+    state.selectedIds = new Set([item.id]);
     audio.unlock();
     audio.playSe('tap', { enabled: true, volume: 0.6 });
   }
   updateStatusUI();
-});
+};
+
+const onPointerEnd = () => {
+  if (state.boxSelect) {
+    const b = state.boxSelect;
+    state.boxSelect = null;
+    const g = getGridRect();
+    const minX = Math.min(b.startX, b.curX);
+    const maxX = Math.max(b.startX, b.curX);
+    const minY = Math.min(b.startY, b.curY);
+    const maxY = Math.max(b.startY, b.curY);
+
+    if (Math.hypot(maxX - minX, maxY - minY) >= 4) {
+      if (!b.additive) state.selectedIds.clear();
+      const noteW = Math.max(10, g.laneW - 8);
+      for (const n of getNotes()) {
+        const nLeft = g.left + (n.lane + 0.5) * g.laneW - noteW * 0.5;
+        const nRight = nLeft + noteW;
+        const yHead = g.playheadY - (n.beat - state.currentBeat) * state.pxPerBeat;
+        const halfH = n.type === 'drag' ? 4 : 5;
+        let nTop = yHead - halfH;
+        let nBottom = yHead + halfH;
+        if (n.type === 'hold') {
+          const yEnd = g.playheadY - (n.endBeat - state.currentBeat) * state.pxPerBeat;
+          nTop = Math.min(nTop, yEnd - 2);
+          nBottom = Math.max(nBottom, yEnd + 2);
+        }
+        if (nRight >= minX && nLeft <= maxX && nBottom >= minY && nTop <= maxY) {
+          state.selectedIds.add(n.id);
+        }
+      }
+      updateSelectionUI();
+    }
+  }
+
+  if (state.dragMove) {
+    if (state.dragMove.moved) {
+      sortNotes();
+      saveDraft();
+    }
+    state.dragMove = null;
+  }
+
+  state.scrollDrag = null;
+  state.minimapDragging = false;
+  if (state.holdDraft && !state.holdDraft.keyCode) {
+    finalizeHoldDraft();
+  }
+};
+
+window.addEventListener('pointerup', onPointerEnd);
+window.addEventListener('pointercancel', onPointerEnd);
 
 canvas.addEventListener(
   'wheel',
   (e) => {
     e.preventDefault();
     if (e.shiftKey) {
-      const nextZoom = Math.max(48, Math.min(220, state.pxPerBeat + (e.deltaY < 0 ? 8 : -8)));
+      const nextZoom = Math.max(24, Math.min(400, state.pxPerBeat + (e.deltaY < 0 ? 8 : -8)));
       state.pxPerBeat = nextZoom;
-      el.zoom.value = String(nextZoom);
-      el.zoomVal.textContent = String(nextZoom);
+      el.zoom.value = String(Math.max(48, Math.min(220, nextZoom)));
+      el.zoomNum.value = String(nextZoom);
       return;
     }
     if (state.isPlaying) {
@@ -680,7 +1370,6 @@ canvas.addEventListener(
   { passive: false }
 );
 
-// Minimap interactions
 function jumpFromMinimap(clientY) {
   const rect = minimap.getBoundingClientRect();
   const ratio = 1 - Math.max(0, Math.min(1, (clientY - rect.top) / rect.height));
@@ -693,9 +1382,12 @@ function jumpFromMinimap(clientY) {
 }
 
 minimap.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
   state.minimapDragging = true;
   jumpFromMinimap(e.clientY);
 });
+
+minimap.addEventListener('touchmove', (e) => e.preventDefault(), { passive: false });
 
 window.addEventListener('pointermove', (e) => {
   if (state.minimapDragging) {
@@ -703,15 +1395,108 @@ window.addEventListener('pointermove', (e) => {
   }
 });
 
-// UI controls
-el.btnLoad.addEventListener('click', () => {
-  audio.unlock();
+// Panel toggles (Left & Right)
+function toggleLeftPanel() {
+  const collapsed = el.sidebar.classList.toggle('collapsed');
+  el.btnLeft.classList.toggle('active', !collapsed);
+  resizeCanvas();
+}
+
+function toggleRightPanel() {
+  const collapsed = el.rightPanel.classList.toggle('collapsed');
+  el.btnRight.classList.toggle('active', !collapsed);
+  resizeCanvas();
+}
+
+el.btnLeft.addEventListener('click', toggleLeftPanel);
+el.btnRight.addEventListener('click', toggleRightPanel);
+
+if (window.innerWidth <= 900) {
+  el.rightPanel.classList.add('collapsed');
+  el.btnRight.classList.remove('active');
+}
+
+// Judge Line add/delete
+el.btnAddLine.addEventListener('click', () => {
+  pushHistory();
+  const idx = state.lines.length;
+  state.lines.push(createEmptyLine(idx, DEFAULT_LINE_Y));
+  state.activeLineIndex = idx;
+  state.selectedIds.clear();
+  state.editingEvIndex = -1;
+  updateStatusUI();
 });
+
+el.btnDelLine.addEventListener('click', () => {
+  if (state.lines.length <= 1) return;
+  pushHistory();
+  state.lines.splice(state.activeLineIndex, 1);
+  state.activeLineIndex = Math.max(0, Math.min(state.lines.length - 1, state.activeLineIndex));
+  state.selectedIds.clear();
+  state.editingEvIndex = -1;
+  updateStatusUI();
+});
+
+// Right panel unified event editor handlers
+el.evEaseType.addEventListener('change', () => {
+  syncEventFormFields();
+});
+
+el.evUseCur.addEventListener('click', () => {
+  const cur = Math.round(state.currentBeat * 100) / 100;
+  el.evStartBeat.value = String(cur);
+  el.evEndBeat.value = String(cur + 4);
+});
+
+el.evSave.addEventListener('click', () => {
+  const line = getActiveLine();
+  const arr = line.events;
+  const startBeat = Math.max(0, Number(el.evStartBeat.value) || 0);
+  const endBeat = Math.max(startBeat, Number(el.evEndBeat.value) || startBeat);
+  const easeType = el.evEaseType.value || 'linear';
+  const easeDir = el.evEaseDir.value || 'inOut';
+
+  const optNum = (inputEl) => {
+    const t = inputEl.value.trim();
+    if (t === '') return null;
+    const v = Number(t);
+    return Number.isFinite(v) ? v : null;
+  };
+
+  const x = optNum(el.evX);
+  const y = optNum(el.evY);
+  const angle = optNum(el.evRot);
+  const rawAlpha = optNum(el.evAlpha);
+  const alpha = rawAlpha !== null ? Math.max(0, Math.min(1, rawAlpha)) : null;
+
+  if (x === null && y === null && angle === null && alpha === null) {
+    showMsg('X / Y / 角度 / 透明度のいずれかを入力してください。', true);
+    return;
+  }
+
+  const ev = { startBeat, endBeat, x, y, angle, alpha, easeType, easeDir };
+  pushHistory();
+  if (state.editingEvIndex >= 0 && state.editingEvIndex < arr.length) {
+    arr[state.editingEvIndex] = ev;
+  } else {
+    arr.push(ev);
+  }
+  state.editingEvIndex = -1;
+  clearEventForm();
+  updateStatusUI();
+});
+
+el.evCancel.addEventListener('click', () => {
+  state.editingEvIndex = -1;
+  clearEventForm();
+  updateEventsUI();
+});
+
+// UI controls
+el.btnLoad.addEventListener('click', () => audio.unlock());
 el.fileInput.addEventListener('change', (e) => handleFiles(e.target.files));
 
-window.addEventListener('dragover', (e) => {
-  e.preventDefault();
-});
+window.addEventListener('dragover', (e) => e.preventDefault());
 window.addEventListener('drop', (e) => {
   e.preventDefault();
   if (e.dataTransfer?.files?.length) {
@@ -737,12 +1522,6 @@ window.addEventListener('pagehide', () => {
   persistEditorAssets();
 });
 
-el.btnSidebar.addEventListener('click', () => {
-  const collapsed = el.sidebar.classList.toggle('collapsed');
-  el.btnSidebar.textContent = collapsed ? '設定を開く' : '設定を閉じる';
-  resizeCanvas();
-});
-
 el.btnTest.addEventListener('click', async () => {
   el.btnTest.disabled = true;
   el.btnTest.textContent = '移動中...';
@@ -750,7 +1529,7 @@ el.btnTest.addEventListener('click', async () => {
   try {
     const chart = buildExportChart();
     await saveEditorSession({
-      meta: { ...state.meta, offsetMs: state.offsetMs, noteSpeed: state.noteSpeed },
+      meta: { ...state.meta, offsetMs: state.offsetMs, noteSpeed: DEFAULT_NOTE_SPEED, speedScale: 10 },
       chart,
       audioAsset: state.audioAsset,
       jacketAsset: state.jacketAsset,
@@ -777,6 +1556,82 @@ el.tools.addEventListener('click', (e) => {
   }
 });
 
+// Selection inspector handlers
+el.selType.addEventListener('change', () => {
+  const sel = getSelectedNotes();
+  if (sel.length !== 1) return;
+  pushHistory();
+  sel[0].type = el.selType.value;
+  if (sel[0].type === 'hold' && sel[0].endBeat <= sel[0].beat) {
+    sel[0].endBeat = clampBeat(sel[0].beat + 4 / state.snapDiv);
+  } else if (sel[0].type !== 'hold') {
+    sel[0].endBeat = sel[0].beat;
+  }
+  updateStatusUI();
+});
+
+el.selAbove.addEventListener('change', () => {
+  const sel = getSelectedNotes();
+  if (sel.length !== 1) return;
+  pushHistory();
+  sel[0].above = el.selAbove.value !== 'false';
+  updateStatusUI();
+});
+
+el.selSpeed.addEventListener('change', () => {
+  const sel = getSelectedNotes();
+  if (sel.length !== 1) return;
+  pushHistory();
+  const raw = el.selSpeed.value.trim();
+  sel[0].customSpeed = raw === '' ? null : Math.max(1, Math.min(100, Number(raw) || getActiveLine().noteSpeed));
+  updateStatusUI();
+});
+
+el.selLane.addEventListener('change', () => {
+  const sel = getSelectedNotes();
+  if (sel.length !== 1) return;
+  pushHistory();
+  sel[0].lane = Math.round(Math.max(0, Math.min(LANES - 1, Number(el.selLane.value) || 0)) * 100) / 100;
+  sortNotes();
+  updateStatusUI();
+});
+
+el.selBeat.addEventListener('change', () => {
+  const sel = getSelectedNotes();
+  if (sel.length !== 1) return;
+  pushHistory();
+  const dur = sel[0].endBeat - sel[0].beat;
+  sel[0].beat = clampBeat(Number(el.selBeat.value) || 0);
+  sel[0].endBeat = sel[0].type === 'hold' ? clampBeat(sel[0].beat + dur) : sel[0].beat;
+  sortNotes();
+  updateStatusUI();
+});
+
+el.selLen.addEventListener('change', () => {
+  const sel = getSelectedNotes();
+  if (sel.length !== 1 || sel[0].type !== 'hold') return;
+  pushHistory();
+  const len = Math.max(0.05, Number(el.selLen.value) || 0.25);
+  sel[0].endBeat = clampBeat(sel[0].beat + len);
+  updateStatusUI();
+});
+
+el.btnBulkSpeed.addEventListener('click', () => {
+  const sel = getSelectedNotes();
+  if (sel.length === 0) return;
+  pushHistory();
+  const raw = el.bulkSpeed.value.trim();
+  const val = raw === '' ? null : Math.max(1, Math.min(100, Number(raw) || getActiveLine().noteSpeed));
+  for (const n of sel) n.customSpeed = val;
+  updateStatusUI();
+  showMsg(`${sel.length} 個のノーツの個別速度を更新しました。`);
+});
+
+el.selCopy.addEventListener('click', copySelected);
+el.selPaste.addEventListener('click', pasteClipboard);
+el.selFlip.addEventListener('click', flipSelected);
+el.selDelete.addEventListener('click', deleteSelected);
+
 el.laneSnap.addEventListener('change', () => {
   state.laneSnap = Number(el.laneSnap.value) || 0.5;
 });
@@ -796,7 +1651,14 @@ el.btnMetro.addEventListener('click', () => {
 });
 el.zoom.addEventListener('input', () => {
   state.pxPerBeat = Number(el.zoom.value) || 104;
-  el.zoomVal.textContent = String(state.pxPerBeat);
+  el.zoomNum.value = String(state.pxPerBeat);
+});
+el.zoomNum.addEventListener('change', () => {
+  const raw = Number(el.zoomNum.value);
+  const val = Math.max(24, Math.min(400, Math.round(Number.isFinite(raw) ? raw : 104)));
+  state.pxPerBeat = val;
+  el.zoom.value = String(Math.max(48, Math.min(220, val)));
+  el.zoomNum.value = String(val);
 });
 
 el.title.addEventListener('input', () => {
@@ -821,8 +1683,16 @@ el.offset.addEventListener('change', () => {
   saveDraft();
 });
 el.noteSpeed.addEventListener('input', () => {
-  state.noteSpeed = Number(el.noteSpeed.value) || 1.0;
-  el.noteSpeedVal.textContent = state.noteSpeed.toFixed(1);
+  getActiveLine().noteSpeed = Number(el.noteSpeed.value) || DEFAULT_NOTE_SPEED;
+  el.noteSpeedNum.value = String(getActiveLine().noteSpeed);
+  saveDraft();
+});
+el.noteSpeedNum.addEventListener('change', () => {
+  const raw = Number(el.noteSpeedNum.value);
+  const val = Math.max(1, Math.min(100, Number.isFinite(raw) ? raw : DEFAULT_NOTE_SPEED));
+  getActiveLine().noteSpeed = val;
+  el.noteSpeed.value = String(Math.max(1, Math.min(50, val)));
+  el.noteSpeedNum.value = String(val);
   saveDraft();
 });
 el.measures.addEventListener('change', () => {
@@ -833,35 +1703,76 @@ el.measures.addEventListener('change', () => {
 });
 
 el.btnClear.addEventListener('click', () => {
-  if (state.notes.length === 0) return;
+  const line = getActiveLine();
+  if (line.notes.length === 0) return;
   pushHistory();
-  state.notes = [];
+  line.notes = [];
+  state.selectedIds.clear();
   updateStatusUI();
 });
 
 window.addEventListener('keydown', (e) => {
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT') return;
-  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyZ') {
-    e.preventDefault();
-    undo();
+
+  if (e.ctrlKey || e.metaKey) {
+    if (e.code === 'KeyZ') {
+      e.preventDefault();
+      undo();
+    } else if (e.code === 'KeyY') {
+      e.preventDefault();
+      redo();
+    } else if (e.code === 'KeyC') {
+      e.preventDefault();
+      copySelected();
+    } else if (e.code === 'KeyX') {
+      e.preventDefault();
+      copySelected();
+      deleteSelected();
+    } else if (e.code === 'KeyV') {
+      e.preventDefault();
+      pasteClipboard();
+    }
     return;
   }
-  if ((e.ctrlKey || e.metaKey) && e.code === 'KeyY') {
-    e.preventDefault();
-    redo();
-    return;
-  }
+
   if (e.code === 'Space') {
     e.preventDefault();
     togglePlay();
     return;
   }
-  const toolMap = { Digit1: 'tap', Digit2: 'drag', Digit3: 'flick', Digit4: 'hold', Digit5: 'erase' };
-  if (toolMap[e.code]) {
-    state.tool = toolMap[e.code];
-    for (const b of el.tools.querySelectorAll('.ed-tool')) {
-      b.classList.toggle('active', b.dataset.tool === state.tool);
+
+  if (e.code === 'Delete' || e.code === 'Backspace') {
+    e.preventDefault();
+    if (state.selectedIds.size > 0) {
+      deleteSelected();
+    } else if (state.hoverCell) {
+      const idx = findNoteAt(state.hoverCell.rawLane, state.hoverCell.rawBeat);
+      if (idx !== -1) {
+        pushHistory();
+        getNotes().splice(idx, 1);
+        updateStatusUI();
+      }
     }
+    return;
+  }
+
+  if (e.repeat) return;
+
+  if (e.code === 'KeyQ') {
+    placeNoteAtCursor('tap');
+  } else if (e.code === 'KeyW') {
+    placeNoteAtCursor('drag');
+  } else if (e.code === 'KeyE') {
+    placeNoteAtCursor('flick');
+  } else if (e.code === 'KeyR' && state.hoverCell && !state.isPlaying) {
+    const step = 4 / state.snapDiv;
+    state.holdDraft = {
+      lane: state.hoverCell.lane,
+      startBeat: state.hoverCell.beat,
+      endBeat: clampBeat(state.hoverCell.beat + step),
+      existingId: null,
+      keyCode: 'KeyR',
+    };
   } else if (e.code === 'ArrowUp' && !state.isPlaying) {
     e.preventDefault();
     state.currentBeat = clampBeat(state.currentBeat + 4 / state.snapDiv);
@@ -871,13 +1782,38 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'KeyR' && state.holdDraft?.keyCode === 'KeyR') {
+    finalizeHoldDraft();
+  }
+});
+
 window.addEventListener('resize', resizeCanvas);
 
-function drawPhigrosNote(g, type, lane, beat, endBeat, alpha = 1) {
+function traceChamferBar(targetCtx, cx, cy, w, h, bevel) {
+  const hw = w * 0.5;
+  const hh = h * 0.5;
+  const b = Math.min(hw * 0.45, Math.max(1, bevel));
+  targetCtx.beginPath();
+  targetCtx.moveTo(cx - hw + b, cy - hh);
+  targetCtx.lineTo(cx + hw - b, cy - hh);
+  targetCtx.lineTo(cx + hw, cy);
+  targetCtx.lineTo(cx + hw - b, cy + hh);
+  targetCtx.lineTo(cx - hw + b, cy + hh);
+  targetCtx.lineTo(cx - hw, cy);
+  targetCtx.closePath();
+}
+
+function drawPhigrosNote(g, type, lane, beat, endBeat, alpha = 1, isSelected = false, customSpeed = null, above = true, isMulti = false) {
   const y = g.playheadY - (beat - state.currentBeat) * state.pxPerBeat;
   const w = Math.max(10, g.laneW - 8);
-  const x = g.left + (lane + 0.5) * g.laneW - w * 0.5;
-  const h = type === 'drag' ? 8 : 10;
+  const cx = g.left + (lane + 0.5) * g.laneW;
+  const x = cx - w * 0.5;
+  const isDrag = type === 'drag';
+  const isFlick = type === 'flick';
+  const drawW = isDrag ? w * 0.94 : w;
+  const h = isDrag ? 8 : 10;
+  const bevel = isDrag ? h * 0.65 : h * 0.48;
 
   ctx.save();
   ctx.globalAlpha = alpha;
@@ -886,42 +1822,127 @@ function drawPhigrosNote(g, type, lane, beat, endBeat, alpha = 1) {
     const yEnd = g.playheadY - (endBeat - state.currentBeat) * state.pxPerBeat;
     const topY = Math.min(y, yEnd);
     const bodyH = Math.max(4, Math.abs(y - yEnd));
-    const bw = w * 0.88;
-    const bx = x + (w - bw) * 0.5;
+    const bw = w * 0.86;
+    const bx = cx - bw * 0.5;
     ctx.fillStyle = COLORS.holdBody;
     ctx.fillRect(bx, topY, bw, bodyH);
-    ctx.fillStyle = COLORS.holdRail;
-    ctx.fillRect(bx, topY, 1.5, bodyH);
-    ctx.fillRect(bx + bw - 1.5, topY, 1.5, bodyH);
-    ctx.fillRect(bx, yEnd - 2, bw, 4);
+    ctx.fillStyle = 'rgba(205, 246, 255, 0.92)';
+    ctx.fillRect(bx, topY, 2, bodyH);
+    ctx.fillRect(bx + bw - 2, topY, 2, bodyH);
+    traceChamferBar(ctx, cx, yEnd, bw + 2, 4, 2);
+    ctx.fillStyle = '#9be8ff';
+    ctx.fill();
   }
 
-  const baseColor =
-    type === 'drag' ? COLORS.drag : type === 'flick' ? COLORS.flick : COLORS.tap;
-  const coreColor =
-    type === 'drag' ? COLORS.dragCore : type === 'flick' ? COLORS.flickCore : COLORS.tapCore;
+  if (isSelected) {
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.strokeRect(x - 4, y - h * 0.5 - 4, w + 8, h + 8);
+  }
 
-  ctx.fillStyle = '#090b10';
-  ctx.fillRect(x - 0.5, y - h * 0.5 - 0.5, w + 1, h + 1);
+  if (isMulti) {
+    traceChamferBar(ctx, cx, y, drawW + 8, h + 7, bevel + 2.2);
+    ctx.fillStyle = '#06080d';
+    ctx.fill();
+    traceChamferBar(ctx, cx, y, drawW + 6, h + 5, bevel + 1.8);
+    ctx.fillStyle = '#ffe45e';
+    ctx.fill();
+    traceChamferBar(ctx, cx, y, drawW + 2, h + 2, bevel + 0.6);
+    ctx.fillStyle = '#090b10';
+    ctx.fill();
+  } else {
+    traceChamferBar(ctx, cx, y, drawW + 2, h + 2, bevel + 0.5);
+    ctx.fillStyle = '#090b10';
+    ctx.fill();
+  }
+
+  const baseColor = isDrag ? '#ffe44d' : isFlick ? '#ff4f76' : '#3dd8ff';
+  const coreColor = isDrag ? '#fffbe0' : isFlick ? '#ffe8ee' : '#ebfbff';
+
+  traceChamferBar(ctx, cx, y, drawW, h, bevel);
   ctx.fillStyle = baseColor;
-  ctx.fillRect(x, y - h * 0.5, w, h);
-  ctx.fillStyle = coreColor;
-  ctx.fillRect(x + w * 0.06, y - h * 0.16, w * 0.88, Math.max(1.5, h * 0.32));
+  ctx.fill();
 
-  if (type === 'flick') {
-    const cx = x + w * 0.5;
-    const ds = h * 0.55;
+  traceChamferBar(ctx, cx, y, drawW * 0.82, Math.max(2, h * 0.34), 1.5);
+  ctx.fillStyle = coreColor;
+  ctx.fill();
+
+  if (isFlick) {
+    ctx.fillStyle = '#ffd0db';
+    ctx.fillRect(cx - drawW * 0.32, y - h * 0.14, drawW * 0.12, h * 0.28);
+    ctx.fillRect(cx + drawW * 0.20, y - h * 0.14, drawW * 0.12, h * 0.28);
+    const ds = h * 0.6;
     ctx.fillStyle = '#ffffff';
     ctx.beginPath();
     ctx.moveTo(cx, y - ds);
-    ctx.lineTo(cx + ds * 1.35, y);
+    ctx.lineTo(cx + ds * 1.4, y);
     ctx.lineTo(cx, y + ds);
-    ctx.lineTo(cx - ds * 1.35, y);
+    ctx.lineTo(cx - ds * 1.4, y);
     ctx.closePath();
     ctx.fill();
   }
 
+  const tags = [];
+  if (!above) tags.push('裏');
+  if (customSpeed != null) tags.push(`v${customSpeed}`);
+  if (tags.length > 0) {
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '700 10px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(tags.join(' '), x + w + 4, y);
+  }
+
   ctx.restore();
+}
+
+function renderLinePreview() {
+  if (el.rightPanel.classList.contains('collapsed')) return;
+  const pw = previewCanvas.width;
+  const ph = previewCanvas.height;
+  pctx.fillStyle = COLORS.bg;
+  pctx.fillRect(0, 0, pw, ph);
+
+  pctx.strokeStyle = 'rgba(255,255,255,0.08)';
+  pctx.strokeRect(0.5, 0.5, pw - 1, ph - 1);
+
+  // Center (0, 0) crosshair axes
+  pctx.strokeStyle = 'rgba(255,255,255,0.10)';
+  pctx.beginPath();
+  pctx.moveTo(pw * 0.5, 0);
+  pctx.lineTo(pw * 0.5, ph);
+  pctx.moveTo(0, ph * 0.5);
+  pctx.lineTo(pw, ph * 0.5);
+  pctx.stroke();
+
+  const curSec = beatToSec(state.currentBeat);
+  state.lines.forEach((line, idx) => {
+    const compiled = compileLineEvents(line);
+    const evalObj = {
+      moveEvents: compiled.moveEvents,
+      rotateEvents: compiled.rotateEvents,
+      alphaEvents: compiled.alphaEvents,
+      floorSegments: [],
+    };
+    const ls = evaluateLine(evalObj, curSec);
+    const isActive = idx === state.activeLineIndex;
+
+    pctx.save();
+    pctx.translate(ls.x * pw, ls.y * ph);
+    pctx.rotate(ls.angleRad);
+    pctx.globalAlpha = Math.max(0.12, ls.alpha * (isActive ? 1 : 0.45));
+    pctx.strokeStyle = isActive ? COLORS.lineAP : COLORS.lineFC;
+    pctx.lineWidth = isActive ? 2.5 : 1.5;
+    pctx.beginPath();
+    pctx.moveTo(-pw, 0);
+    pctx.lineTo(pw, 0);
+    pctx.stroke();
+
+    // Small center dot for line origin
+    pctx.fillStyle = isActive ? COLORS.lineAP : COLORS.lineFC;
+    pctx.fillRect(-3, -3, 6, 6);
+    pctx.restore();
+  });
 }
 
 function renderMinimap(totalBeats) {
@@ -931,19 +1952,16 @@ function renderMinimap(totalBeats) {
 
   const toY = (b) => state.miniH * (1 - Math.max(0, Math.min(1, b / totalBeats)));
 
-  // Note density ticks
-  for (const n of state.notes) {
+  for (const n of getNotes()) {
     const y = toY(n.beat);
     mctx.fillStyle = n.type === 'flick' ? COLORS.flick : n.type === 'drag' ? COLORS.drag : COLORS.tap;
     mctx.fillRect(4 + n.lane * 3.2, y - 1, 2.5, 2);
   }
 
-  // Song end marker
   const endY = toY(getSongEndBeat());
   mctx.fillStyle = COLORS.danger;
   mctx.fillRect(0, endY - 1, state.miniW, 2);
 
-  // Current position indicator
   const curY = toY(state.currentBeat);
   mctx.strokeStyle = COLORS.lineAP;
   mctx.lineWidth = 2;
@@ -961,9 +1979,11 @@ function renderLoop() {
     const audioTime = audio.getCurrentTime() - state.offsetMs / 1000;
     const nextBeat = Math.max(0, secToBeat(audioTime));
 
-    for (const n of state.notes) {
-      if (n.beat > state.lastPlayedBeat && n.beat <= nextBeat) {
-        audio.playSe(n.type, { enabled: true, volume: 0.7 });
+    for (const line of state.lines) {
+      for (const n of line.notes) {
+        if (n.beat > state.lastPlayedBeat && n.beat <= nextBeat) {
+          audio.playSe(n.type, { enabled: true, volume: 0.7 });
+        }
       }
     }
     if (state.metronome) {
@@ -995,7 +2015,6 @@ function renderLoop() {
 
   const g = getGridRect();
 
-  // Lane background & 6 lane columns
   ctx.fillStyle = 'rgba(20, 24, 34, 0.85)';
   ctx.fillRect(g.left, 0, g.width, state.height);
 
@@ -1009,7 +2028,6 @@ function renderLoop() {
     ctx.stroke();
   }
 
-  // Fractional lane snap guide lines (.5 / .25)
   if (state.laneSnap < 1) {
     const subStep = state.laneSnap;
     const totalSub = Math.round((LANES - 1) / subStep);
@@ -1027,7 +2045,6 @@ function renderLoop() {
     }
   }
 
-  // Integer-indexed subdivision grid (zero float drift, measures start at #1)
   const subPerBeat = state.snapDiv / 4;
   const step = 1 / subPerBeat;
   const minViewBeat = state.currentBeat - (state.height - g.playheadY) / state.pxPerBeat;
@@ -1063,7 +2080,6 @@ function renderLoop() {
     }
   }
 
-  // Song End line
   const songEndY = g.playheadY - (songEndBeat - state.currentBeat) * state.pxPerBeat;
   if (songEndY >= -20 && songEndY <= state.height + 20) {
     ctx.save();
@@ -1081,7 +2097,6 @@ function renderLoop() {
     ctx.restore();
   }
 
-  // Fixed Judge Line (Playhead)
   ctx.strokeStyle = COLORS.lineAP;
   ctx.lineWidth = 3;
   ctx.beginPath();
@@ -1089,21 +2104,56 @@ function renderLoop() {
   ctx.lineTo(g.left + g.width + 12, g.playheadY);
   ctx.stroke();
 
-  // Notes
-  for (const n of state.notes) {
-    const topBeat = n.type === 'hold' ? n.endBeat : n.beat;
-    if (topBeat < minViewBeat - 2 || n.beat > maxViewBeat + 2) continue;
-    drawPhigrosNote(g, n.type, n.lane, n.beat, n.endBeat, 1);
+  // Count notes per beat across all judge lines for simultaneous highlight
+  const beatCounts = new Map();
+  for (const l of state.lines) {
+    for (const n of l.notes) {
+      const k = Math.round(n.beat * 200);
+      beatCounts.set(k, (beatCounts.get(k) || 0) + 1);
+    }
   }
 
-  // Hold draft or hover ghost
+  for (const n of getNotes()) {
+    const topBeat = n.type === 'hold' ? n.endBeat : n.beat;
+    if (topBeat < minViewBeat - 2 || n.beat > maxViewBeat + 2) continue;
+    const isMulti = (beatCounts.get(Math.round(n.beat * 200)) || 0) >= 2;
+    drawPhigrosNote(
+      g,
+      n.type,
+      n.lane,
+      n.beat,
+      n.endBeat,
+      1,
+      state.selectedIds.has(n.id),
+      n.customSpeed,
+      n.above !== false,
+      isMulti
+    );
+  }
+
   if (state.holdDraft) {
     drawPhigrosNote(g, 'hold', state.holdDraft.lane, state.holdDraft.startBeat, state.holdDraft.endBeat, 0.7);
-  } else if (state.hoverCell && state.tool !== 'erase' && !state.isPlaying) {
-    drawPhigrosNote(g, state.tool, state.hoverCell.lane, state.hoverCell.beat, state.hoverCell.beat + step, 0.35);
+  } else if (state.hoverCell && state.tool !== 'erase' && !state.isPlaying && !state.boxSelect) {
+    drawPhigrosNote(g, state.tool, state.hoverCell.lane, state.hoverCell.beat, state.hoverCell.beat + step, 0.3);
+  }
+
+  if (state.boxSelect) {
+    const b = state.boxSelect;
+    const bx = Math.min(b.startX, b.curX);
+    const by = Math.min(b.startY, b.curY);
+    const bw = Math.abs(b.curX - b.startX);
+    const bh = Math.abs(b.curY - b.startY);
+    ctx.save();
+    ctx.fillStyle = 'rgba(94, 200, 255, 0.14)';
+    ctx.strokeStyle = COLORS.lineFC;
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(bx, by, bw, bh);
+    ctx.strokeRect(bx, by, bw, bh);
+    ctx.restore();
   }
 
   renderMinimap(totalBeats);
+  renderLinePreview();
   requestAnimationFrame(renderLoop);
 }
 

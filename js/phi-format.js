@@ -1,4 +1,4 @@
-import { PHI_MAGIC, PHI_FORMAT_VERSION } from './constants.js';
+import { DEFAULT_NOTE_SPEED, PHI_MAGIC, PHI_FORMAT_VERSION } from './constants.js';
 
 const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
@@ -73,7 +73,8 @@ export function packPhi({
       charter: meta.charter || 'Unknown',
       difficulty: meta.difficulty || 'IN Lv.12',
       offsetMs: Number(meta.offsetMs) || 0,
-      noteSpeed: Number(meta.noteSpeed ?? chart.noteSpeed ?? 1.0) || 1.0,
+      noteSpeed: Number(meta.noteSpeed ?? chart.noteSpeed ?? DEFAULT_NOTE_SPEED) || DEFAULT_NOTE_SPEED,
+      speedScale: 10,
     },
     chart,
     assets,
@@ -444,7 +445,7 @@ function convertOfficialPhigrosChart(raw) {
   return {
     bpm: firstBpm,
     offsetMs: Math.round((Number(raw.offset) || 0) * 1000),
-    noteSpeed: 1.0,
+    noteSpeed: DEFAULT_NOTE_SPEED,
     judgeLines,
   };
 }

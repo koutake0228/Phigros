@@ -67,8 +67,11 @@
           </div>
         </div>
         <div class="setting-row">
-          <label for="input-note-size">ノーツサイズ (<span id="note-size-val">1.00</span>x)</label>
-          <input id="input-note-size" type="range" min="0.6" max="1.6" step="0.05" value="1.0" />
+          <label for="input-note-size">ノーツサイズ</label>
+          <div class="range-num-group">
+            <input id="input-note-size" type="range" min="0.6" max="1.6" step="0.05" value="1.0" />
+            <input id="input-note-size-num" class="num-input" type="number" min="0.5" max="2.0" step="0.05" value="1.00" />
+          </div>
         </div>
         <div class="setting-row">
           <label for="input-autoplay">AutoPlay（自動確認）</label>
@@ -81,7 +84,7 @@
           <label for="input-se-enabled">ヒット音 (SE)</label>
           <div class="stepper">
             <input id="input-se-volume" type="range" min="0" max="100" step="5" value="70" />
-            <span id="se-vol-val" class="vol-label">70%</span>
+            <input id="input-se-volume-num" class="num-input num-input-sm" type="number" min="0" max="100" step="1" value="70" />
             <label class="toggle">
               <input id="input-se-enabled" type="checkbox" checked />
               <span class="toggle-track"></span>

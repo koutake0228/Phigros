@@ -372,7 +372,32 @@ input[type="range"] {
 }
 
 .stepper input[type="range"] {
-  width: 86px;
+  width: 82px;
+}
+
+.range-num-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.range-num-group input[type="range"] {
+  width: 100px;
+}
+
+.num-input {
+  width: 60px;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  padding: 4px 6px;
+  text-align: center;
+  font-size: 12px;
+}
+
+.num-input-sm {
+  width: 52px;
 }
 
 .btn {

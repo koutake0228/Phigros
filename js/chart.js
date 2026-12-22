@@ -1,13 +1,82 @@
+import { DEFAULT_NOTE_SPEED } from './constants.js';
+
+export const EASE_TYPES = [
+  'linear',
+  'sine',
+  'quad',
+  'cubic',
+  'quart',
+  'quint',
+  'expo',
+  'circ',
+  'back',
+  'elastic',
+  'bounce',
+];
+
+export const EASE_DIRS = ['in', 'out', 'inOut'];
+
+function bounceOut(t) {
+  const n1 = 7.5625;
+  const d1 = 2.75;
+  if (t < 1 / d1) return n1 * t * t;
+  if (t < 2 / d1) return n1 * (t -= 1.5 / d1) * t + 0.75;
+  if (t < 2.5 / d1) return n1 * (t -= 2.25 / d1) * t + 0.9375;
+  return n1 * (t -= 2.625 / d1) * t + 0.984375;
+}
+
+const easeInMap = {
+  sine: (t) => 1 - Math.cos((t * Math.PI) / 2),
+  quad: (t) => t * t,
+  cubic: (t) => t * t * t,
+  quart: (t) => t * t * t * t,
+  quint: (t) => t * t * t * t * t,
+  expo: (t) => (t === 0 ? 0 : Math.pow(2, 10 * t - 10)),
+  circ: (t) => 1 - Math.sqrt(Math.max(0, 1 - t * t)),
+  back: (t) => {
+    const c1 = 1.70158;
+    const c3 = c1 + 1;
+    return c3 * t * t * t - c1 * t * t;
+  },
+  elastic: (t) => {
+    if (t === 0 || t === 1) return t;
+    const c4 = (2 * Math.PI) / 3;
+    return -Math.pow(2, 10 * t - 10) * Math.sin((t * 10 - 10.75) * c4);
+  },
+  bounce: (t) => 1 - bounceOut(1 - t),
+};
+
 export const easings = {
   linear: (t) => t,
-  easeInQuad: (t) => t * t,
-  easeOutQuad: (t) => t * (2 - t),
-  easeInOutQuad: (t) => (t < 0.5 ? 2 * t * t : -1 + (4 - 2 * t) * t),
-  easeInCubic: (t) => t * t * t,
-  easeOutCubic: (t) => 1 - Math.pow(1 - t, 3),
-  easeInOutCubic: (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2),
-  easeInOutSine: (t) => -(Math.cos(Math.PI * t) - 1) / 2,
 };
+
+for (const [key, inFn] of Object.entries(easeInMap)) {
+  const cap = key.charAt(0).toUpperCase() + key.slice(1);
+  easings[`easeIn${cap}`] = inFn;
+  easings[`easeOut${cap}`] = (t) => 1 - inFn(1 - t);
+  easings[`easeInOut${cap}`] = (t) =>
+    t < 0.5 ? inFn(t * 2) / 2 : 1 - inFn((1 - t) * 2) / 2;
+}
+
+export function formatEasingName(easeType = 'linear', easeDir = 'inOut') {
+  if (!easeType || easeType === 'linear') return 'linear';
+  const capType = easeType.charAt(0).toUpperCase() + easeType.slice(1);
+  const dirCap = easeDir === 'in' ? 'In' : easeDir === 'out' ? 'Out' : 'InOut';
+  const name = `ease${dirCap}${capType}`;
+  return easings[name] ? name : 'linear';
+}
+
+export function parseEasingName(name) {
+  if (!name || name === 'linear') {
+    return { easeType: 'linear', easeDir: 'inOut' };
+  }
+  const m = String(name).match(/^ease(InOut|In|Out)([A-Za-z]+)$/);
+  if (!m) return { easeType: 'linear', easeDir: 'inOut' };
+  const dir = m[1] === 'In' ? 'in' : m[1] === 'Out' ? 'out' : 'inOut';
+  const type = m[2].toLowerCase();
+  if (!EASE_TYPES.includes(type)) return { easeType: 'linear', easeDir: 'inOut' };
+  return { easeType: type, easeDir: dir };
+}
 
 function clamp01(v) {
   return v <= 0 ? 0 : v >= 1 ? 1 : v;
@@ -161,6 +230,7 @@ export function normalizeChart(rawChart, meta = {}) {
   const judgeLines = rawChart.judgeLines.map((rawLine, lineIndex) => {
     const line = {
       id: lineIndex,
+      name: rawLine.name || `Line ${lineIndex + 1}`,
       moveEvents: sortByStartTime(rawLine.moveEvents),
       rotateEvents: sortByStartTime(rawLine.rotateEvents),
       alphaEvents: sortByStartTime(rawLine.alphaEvents),
@@ -187,7 +257,7 @@ export function normalizeChart(rawChart, meta = {}) {
         holdDuration,
         positionX: Number(n.positionX ?? 0),
         above: n.above !== false,
-        speed: Number(n.speed ?? 1.0),
+        speed: Math.max(0.05, Math.min(10, Number(n.speed ?? 1.0) || 1.0)),
         hitFloorPos: getFloorPosition(line, time),
         endFloorPos: type === 'hold' ? getFloorPosition(line, endTime) : 0,
         isMulti: false,
@@ -208,15 +278,24 @@ export function normalizeChart(rawChart, meta = {}) {
     }
   }
 
+  const rawSpeed = Number(rawChart.noteSpeed ?? meta.noteSpeed ?? DEFAULT_NOTE_SPEED);
+  const isLegacyMultiplier =
+    rawChart.speedScale !== 10 &&
+    meta.speedScale !== 10 &&
+    Number.isFinite(rawSpeed) &&
+    rawSpeed > 0 &&
+    rawSpeed <= 3.5;
+  const scaledSpeed = isLegacyMultiplier ? Math.round(rawSpeed * 100) / 10 : rawSpeed;
   const noteSpeed = Math.max(
-    0.2,
-    Math.min(4.0, Number(rawChart.noteSpeed ?? meta.noteSpeed ?? 1.0) || 1.0)
+    1,
+    Math.min(100, Number.isFinite(scaledSpeed) ? scaledSpeed : DEFAULT_NOTE_SPEED)
   );
 
   return {
     bpm: Number(rawChart.bpm || meta.bpm || 120),
     offsetMs: Number(rawChart.offsetMs ?? meta.offsetMs ?? 0),
     noteSpeed,
+    speedScale: 10,
     judgeLines,
     totalNotes: allNotes.length,
     durationSec: Math.max(maxNoteEndTime + 2.0, 4.0),

@@ -40,11 +40,11 @@ const el = {
   offsetMinus: document.getElementById('offset-minus'),
   offsetPlus: document.getElementById('offset-plus'),
   inputNoteSize: document.getElementById('input-note-size'),
-  noteSizeVal: document.getElementById('note-size-val'),
+  inputNoteSizeNum: document.getElementById('input-note-size-num'),
   inputAutoplay: document.getElementById('input-autoplay'),
   inputSeEnabled: document.getElementById('input-se-enabled'),
   inputSeVolume: document.getElementById('input-se-volume'),
-  seVolVal: document.getElementById('se-vol-val'),
+  inputSeVolumeNum: document.getElementById('input-se-volume-num'),
   inputForceLandscape: document.getElementById('input-force-landscape'),
   btnPlay: document.getElementById('btn-play'),
   btnExportPhi: document.getElementById('btn-export-phi'),
@@ -76,6 +76,7 @@ const appState = {
   judge: null,
   settings: loadSettings(),
   lastFrameTime: performance.now() / 1000,
+  ignoreBlurUntil: 0,
 };
 
 appState.judge = new JudgeEngine(appState.chart);
@@ -146,7 +147,7 @@ function updateMenuUI() {
   const diff = appState.meta.difficulty || 'IN';
   el.songSub.textContent = `${composer} / ${diff}`;
 
-  el.statusChart.textContent = `${appState.chart.totalNotes} notes / 速度 ${appState.chart.noteSpeed.toFixed(1)}x`;
+  el.statusChart.textContent = `${appState.chart.totalNotes} notes / 速度 ${appState.chart.noteSpeed}`;
 
   if (audio.hasAudio()) {
     const dur = audio.getDuration().toFixed(1);
@@ -161,13 +162,13 @@ function updateMenuUI() {
 
   el.inputOffset.value = String(appState.settings.offsetMs);
   const noteSize = Number(appState.settings.noteSize) || 1.0;
-  el.inputNoteSize.value = String(noteSize);
-  el.noteSizeVal.textContent = noteSize.toFixed(2);
+  el.inputNoteSize.value = String(Math.max(0.6, Math.min(1.6, noteSize)));
+  el.inputNoteSizeNum.value = noteSize.toFixed(2);
   el.inputAutoplay.checked = Boolean(appState.settings.autoPlay);
   el.inputSeEnabled.checked = appState.settings.seEnabled !== false;
   const volPct = Math.round((appState.settings.seVolume ?? 0.7) * 100);
   el.inputSeVolume.value = String(volPct);
-  el.seVolVal.textContent = `${volPct}%`;
+  el.inputSeVolumeNum.value = String(volPct);
   el.inputForceLandscape.checked = appState.settings.forceLandscape !== false;
   renderer.setForceLandscape(appState.settings.forceLandscape !== false);
   el.btnPause.classList.toggle('rotated-landscape', renderer.isRotated());
@@ -181,11 +182,13 @@ function syncLayout() {
 async function tryEnterFullscreenAndLandscape() {
   const docEl = document.documentElement;
   try {
-    if (!document.fullscreenElement && !document.webkitFullscreenElement) {
+    if (!document.fullscreenElement && !document.webkitFullscreenElement && !document.mozFullScreenElement) {
       if (docEl.requestFullscreen) {
         await docEl.requestFullscreen({ navigationUI: 'hide' });
       } else if (docEl.webkitRequestFullscreen) {
         docEl.webkitRequestFullscreen();
+      } else if (docEl.mozRequestFullScreen) {
+        docEl.mozRequestFullScreen();
       }
     }
   } catch {
@@ -202,11 +205,12 @@ async function tryEnterFullscreenAndLandscape() {
 }
 
 async function toggleFullscreen() {
-  const fsEl = document.fullscreenElement || document.webkitFullscreenElement;
+  const fsEl = document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement;
   if (fsEl) {
     try {
       if (document.exitFullscreen) await document.exitFullscreen();
       else if (document.webkitExitFullscreen) document.webkitExitFullscreen();
+      else if (document.mozCancelFullScreen) document.mozCancelFullScreen();
     } catch {
       // Ignore exit error
     }
@@ -215,7 +219,7 @@ async function toggleFullscreen() {
   }
 
   const docEl = document.documentElement;
-  if (!docEl.requestFullscreen && !docEl.webkitRequestFullscreen) {
+  if (!docEl.requestFullscreen && !docEl.webkitRequestFullscreen && !docEl.mozRequestFullScreen) {
     showMessage('iPhone Safari では「共有 → ホーム画面に追加」から開くとアドレスバー無しの全画面で遊べます。');
     return;
   }
@@ -233,6 +237,7 @@ function setScreen(next) {
 
 function startGame() {
   audio.unlock();
+  appState.ignoreBlurUntil = performance.now() + 600;
   const isTouchDevice = window.matchMedia && window.matchMedia('(pointer: coarse)').matches;
   if (isTouchDevice && (appState.settings.forceLandscape || window.innerWidth < window.innerHeight)) {
     tryEnterFullscreenAndLandscape();
@@ -253,6 +258,7 @@ function pauseGame(reason = '') {
 
 function resumeGame() {
   if (appState.screen !== 'paused') return;
+  appState.ignoreBlurUntil = performance.now() + 600;
   audio.resume();
   appState.lastFrameTime = performance.now() / 1000;
   setScreen('playing');
@@ -411,6 +417,8 @@ function resetToSample() {
 // Event bindings
 window.addEventListener('resize', syncLayout);
 window.addEventListener('orientationchange', () => setTimeout(syncLayout, 120));
+document.addEventListener('fullscreenchange', () => setTimeout(syncLayout, 80));
+document.addEventListener('webkitfullscreenchange', () => setTimeout(syncLayout, 80));
 if (window.visualViewport) {
   window.visualViewport.addEventListener('resize', syncLayout);
 }
@@ -460,7 +468,16 @@ el.inputOffset.addEventListener('change', () => {
 el.inputNoteSize.addEventListener('input', () => {
   const val = Number(el.inputNoteSize.value) || 1.0;
   appState.settings.noteSize = val;
-  el.noteSizeVal.textContent = val.toFixed(2);
+  el.inputNoteSizeNum.value = val.toFixed(2);
+  saveSettings();
+});
+
+el.inputNoteSizeNum.addEventListener('change', () => {
+  const raw = Number(el.inputNoteSizeNum.value);
+  const val = Math.max(0.5, Math.min(2.0, Number.isFinite(raw) ? raw : 1.0));
+  appState.settings.noteSize = val;
+  el.inputNoteSize.value = String(Math.max(0.6, Math.min(1.6, val)));
+  el.inputNoteSizeNum.value = val.toFixed(2);
   saveSettings();
 });
 
@@ -481,7 +498,16 @@ el.inputSeEnabled.addEventListener('change', () => {
 el.inputSeVolume.addEventListener('input', () => {
   const pct = Number(el.inputSeVolume.value) || 0;
   appState.settings.seVolume = pct / 100;
-  el.seVolVal.textContent = `${pct}%`;
+  el.inputSeVolumeNum.value = String(pct);
+  saveSettings();
+});
+
+el.inputSeVolumeNum.addEventListener('change', () => {
+  const raw = Number(el.inputSeVolumeNum.value);
+  const pct = Math.max(0, Math.min(100, Math.round(Number.isFinite(raw) ? raw : 70)));
+  appState.settings.seVolume = pct / 100;
+  el.inputSeVolume.value = String(pct);
+  el.inputSeVolumeNum.value = String(pct);
   saveSettings();
 });
 
@@ -515,7 +541,7 @@ window.addEventListener('pagehide', () => {
   }
 });
 window.addEventListener('blur', () => {
-  if (appState.screen === 'playing') {
+  if (appState.screen === 'playing' && performance.now() >= appState.ignoreBlurUntil) {
     pauseGame('フォーカスが外れたため一時停止しました');
   }
 });
@@ -634,7 +660,7 @@ async function restoreInitialState() {
         const d = JSON.parse(raw);
         if (Array.isArray(d.notes)) {
           const bpm = Number(d.bpm) || 128;
-          const noteSpeed = Number(d.noteSpeed) || 1.0;
+          const noteSpeed = Number(d.noteSpeed) || 10;
           const offsetMs = Number(d.offsetMs) || 0;
           const lanes = 6;
           const notes = d.notes.map((n) => {

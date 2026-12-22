@@ -23,6 +23,7 @@ export class InputManager {
   _bindEvents() {
     this.canvas.addEventListener('pointerdown', (e) => {
       if (!this.enabled) return;
+      if (e.pointerType === 'mouse' && e.button !== 0) return;
       e.preventDefault();
       if (this.canvas.setPointerCapture) {
         try {
@@ -80,6 +81,7 @@ export class InputManager {
     };
     this.canvas.addEventListener('pointerup', removePointer);
     this.canvas.addEventListener('pointercancel', removePointer);
+    this.canvas.addEventListener('lostpointercapture', removePointer);
 
     // iOS Safari gesture / zoom / scroll prevention on canvas
     const prevent = (e) => {

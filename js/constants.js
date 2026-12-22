@@ -31,7 +31,9 @@ export const HIT_HALF_WIDTH = 0.13;
 export const FLICK_DIST_THRESHOLD = 0.042;
 export const FLICK_VEL_THRESHOLD = 0.35;
 export const BASE_NOTE_SPEED = 0.65;
-export const LEAD_IN_SEC = 1.5;
+export const DEFAULT_NOTE_SPEED = 10;
+export const NOTE_SPEED_DIVISOR = 10;
+export const LEAD_IN_SEC = 2.5;
 
 export const COLORS = {
   bg: '#0b0d12',

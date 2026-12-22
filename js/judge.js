@@ -45,11 +45,10 @@ export class JudgeEngine {
   }
 
   _spawnEffect(lineState, localX, result) {
-    const cos = Math.cos(lineState.angleRad);
-    const sin = Math.sin(lineState.angleRad);
     this.hitEffects.push({
-      x: lineState.x + localX * cos,
-      y: lineState.y + localX * sin,
+      lineX: lineState.x,
+      lineY: lineState.y,
+      localX,
       angleRad: lineState.angleRad,
       result,
       age: 0,

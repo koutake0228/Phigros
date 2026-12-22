@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='6' fill='%230b0d12'/%3E%3Crect x='6' y='14' width='20' height='4' fill='%235ec8ff'/%3E%3C/svg%3E" />
-  <title>Phigros Web Chart Editor (6 Lanes)</title>
+  <title>Phigros Web Chart Editor</title>
   <link rel="stylesheet" href="./css/editor.css" />
 </head>
 <body>
@@ -12,7 +12,8 @@
     <div class="ed-toolbar-group">
       <a href="./index.html" class="ed-btn ed-btn-ghost">プレイ画面へ</a>
       <button id="ed-btn-test" class="ed-btn ed-btn-ghost" type="button" title="譜面・音源・ジャケットをそのままプレイ画面へ渡して確認します">実機画面で確認 (AutoPlay)</button>
-      <button id="ed-btn-sidebar" class="ed-btn ed-btn-ghost ed-mobile-only" type="button">設定パネル</button>
+      <button id="ed-btn-left" class="ed-btn ed-btn-ghost active" type="button">左パネル</button>
+      <button id="ed-btn-right" class="ed-btn ed-btn-ghost active" type="button">右パネル</button>
       <input id="ed-file-input" type="file" multiple class="sr-only" />
       <label for="ed-file-input" id="ed-btn-load" class="ed-btn ed-btn-secondary">.phi / 音源 / 画像読込</label>
     </div>
@@ -32,10 +33,10 @@
 
   <div class="ed-subbar">
     <div class="ed-tool-strip" id="ed-tools">
-      <button type="button" class="ed-tool active" data-tool="tap">1. Tap</button>
-      <button type="button" class="ed-tool" data-tool="drag">2. Drag</button>
-      <button type="button" class="ed-tool" data-tool="flick">3. Flick</button>
-      <button type="button" class="ed-tool" data-tool="hold">4. Hold</button>
+      <button type="button" class="ed-tool active" data-tool="tap">Q. Tap</button>
+      <button type="button" class="ed-tool" data-tool="drag">W. Drag</button>
+      <button type="button" class="ed-tool" data-tool="flick">E. Flick</button>
+      <button type="button" class="ed-tool" data-tool="hold">R. Hold</button>
       <button type="button" class="ed-tool" data-tool="erase">5. 削除</button>
     </div>
 
@@ -90,11 +91,64 @@
           <strong id="ed-audio-status" class="warn">未読込（無音）</strong>
         </div>
         <button id="ed-btn-clear-audio" class="ed-mini-clear hidden" type="button">音源を解除</button>
-        <p class="ed-note-hint">対応: .phi / .json / 音源(.mp3 .m4a .wav) / 画像(.png .jpg .webp)（ドラッグ＆ドロップ対応）</p>
+        <p class="ed-note-hint">対応: .phi / .json / 音源(.mp3 .m4a .wav) / 画像(.png .jpg .webp)（D&amp;D対応）</p>
+      </section>
+
+      <section id="ed-selection-card" class="ed-card hidden">
+        <p id="ed-sel-title" class="ed-card-title">選択ノーツ編集</p>
+        <div id="ed-sel-single">
+          <div class="ed-field">
+            <label for="ed-sel-type">種類</label>
+            <select id="ed-sel-type">
+              <option value="tap">Tap</option>
+              <option value="drag">Drag</option>
+              <option value="flick">Flick</option>
+              <option value="hold">Hold</option>
+            </select>
+          </div>
+          <div class="ed-field">
+            <label for="ed-sel-above">落下方向</label>
+            <select id="ed-sel-above">
+              <option value="true">表 (上から)</option>
+              <option value="false">裏 (下から)</option>
+            </select>
+          </div>
+          <div class="ed-field">
+            <label for="ed-sel-speed">個別速度</label>
+            <input id="ed-sel-speed" type="number" min="1" max="100" step="0.5" placeholder="判定線と同じ" />
+          </div>
+          <div class="ed-field">
+            <label for="ed-sel-lane">レーン (0〜5)</label>
+            <input id="ed-sel-lane" type="number" min="0" max="5" step="0.25" />
+          </div>
+          <div class="ed-field">
+            <label for="ed-sel-beat">拍位置</label>
+            <input id="ed-sel-beat" type="number" min="0" step="0.05" />
+          </div>
+          <div id="ed-sel-len-row" class="ed-field hidden">
+            <label for="ed-sel-len">Hold長さ (拍)</label>
+            <input id="ed-sel-len" type="number" min="0.05" step="0.05" />
+          </div>
+        </div>
+        <div id="ed-sel-multi" class="hidden">
+          <div class="ed-field">
+            <label for="ed-bulk-speed">一括個別速度</label>
+            <div class="ed-range-pair">
+              <input id="ed-bulk-speed" class="ed-num-sm" type="number" min="1" max="100" step="0.5" placeholder="標準" />
+              <button id="ed-btn-bulk-speed" class="ed-btn ed-btn-secondary" type="button">適用</button>
+            </div>
+          </div>
+        </div>
+        <div class="ed-sel-actions">
+          <button id="ed-sel-copy" class="ed-btn ed-btn-ghost" type="button">コピー</button>
+          <button id="ed-sel-paste" class="ed-btn ed-btn-ghost" type="button">貼付</button>
+          <button id="ed-sel-flip" class="ed-btn ed-btn-ghost" type="button">左右反転</button>
+          <button id="ed-sel-delete" class="ed-btn ed-btn-danger" type="button">削除</button>
+        </div>
       </section>
 
       <section class="ed-card">
-        <p class="ed-card-title">楽曲・譜面設定（6レーン / 判定線 y=0.78）</p>
+        <p class="ed-card-title">楽曲・選択中の判定線設定</p>
         <div class="ed-field">
           <label for="ed-title">曲名</label>
           <input id="ed-title" type="text" value="New Chart" />
@@ -116,45 +170,129 @@
           <input id="ed-offset" type="number" min="-2000" max="2000" step="1" value="0" />
         </div>
         <div class="ed-field">
-          <label for="ed-note-speed">ノーツ速度 (<span id="ed-note-speed-val">1.0</span>x)</label>
-          <input id="ed-note-speed" type="range" min="0.5" max="3.0" step="0.1" value="1.0" />
+          <label for="ed-note-speed">この判定線の速度</label>
+          <div class="ed-range-pair">
+            <input id="ed-note-speed" type="range" min="1" max="50" step="0.5" value="10" />
+            <input id="ed-note-speed-num" class="ed-num-sm" type="number" min="1" max="100" step="0.5" value="10" />
+          </div>
         </div>
         <div class="ed-field">
           <label for="ed-measures">小節数（音源時は自動）</label>
           <input id="ed-measures" type="number" min="4" max="300" step="1" value="16" />
         </div>
         <div class="ed-field">
-          <label for="ed-zoom">拡大 (<span id="ed-zoom-val">104</span>px)</label>
-          <input id="ed-zoom" type="range" min="48" max="220" step="8" value="104" />
+          <label for="ed-zoom">拡大 (px)</label>
+          <div class="ed-range-pair">
+            <input id="ed-zoom" type="range" min="48" max="220" step="8" value="104" />
+            <input id="ed-zoom-num" class="ed-num-sm" type="number" min="24" max="400" step="4" value="104" />
+          </div>
         </div>
       </section>
 
       <section class="ed-card">
         <div class="ed-status-row">
-          <span>ノーツ数</span>
-          <strong id="ed-note-count">0</strong>
+          <span>ノーツ数 (現在線/全体)</span>
+          <strong id="ed-note-count">0 / 0</strong>
         </div>
         <div class="ed-status-row">
           <span>現在位置</span>
-          <strong id="ed-time-pos">1小節 1.0拍 (0.00s)</strong>
+          <strong id="ed-time-pos">1小節 1.00拍 (0.00s)</strong>
         </div>
         <div id="ed-msg" class="ed-msg hidden"></div>
-        <button id="ed-btn-clear" class="ed-btn ed-btn-danger" type="button">全ノーツ消去</button>
+        <button id="ed-btn-clear" class="ed-btn ed-btn-danger" type="button">この判定線のノーツ全消去</button>
       </section>
 
       <section class="ed-card">
         <p class="ed-note-hint">
-          クリックで配置・同種再クリックで削除・別種クリックで置換（.5 / .25 レーン配置対応）。<br />
-          Hold は上ドラッグで作成、上端ドラッグで長さ変更。<br />
-          右クリック削除 / Shift+ホイールで拡大縮小。
+          PC: <strong>Q/W/E/R</strong> キーでカーソル位置に配置（R長押しでHold伸縮）。<br />
+          <strong>左クリック</strong>: ノーツ選択・ドラッグ移動・個別速度編集。<br />
+          <strong>右クリックドラッグ</strong>: 範囲選択 → Ctrl+C / Ctrl+V / Delete。<br />
+          スマホ: ツール選択してタップ配置。
         </p>
       </section>
     </aside>
 
-    <section class="ed-stage">
-      <canvas id="editor-canvas"></canvas>
-      <canvas id="ed-minimap" title="クリックまたはドラッグで移動"></canvas>
+    <section class="ed-center">
+      <div class="ed-line-bar">
+        <div id="ed-line-tabs" class="ed-line-tabs"></div>
+        <div class="ed-line-bar-actions">
+          <button id="ed-btn-add-line" class="ed-btn ed-btn-secondary" type="button">+ 判定線</button>
+          <button id="ed-btn-del-line" class="ed-btn ed-btn-ghost" type="button">線削除</button>
+        </div>
+      </div>
+      <div class="ed-stage">
+        <canvas id="editor-canvas"></canvas>
+        <canvas id="ed-minimap" title="クリックまたはドラッグで移動"></canvas>
+      </div>
     </section>
+
+    <aside class="ed-right-panel">
+      <section class="ed-card">
+        <p id="ed-right-line-title" class="ed-card-title">判定線モーション (Line 1)</p>
+        <canvas id="ed-line-preview" width="260" height="146"></canvas>
+        <p class="ed-note-hint">中心(0, 0) / X: -100左〜+100右 / Y: -100下〜+100上 / 角度: 度</p>
+      </section>
+
+      <section class="ed-card">
+        <p class="ed-note-hint">空欄の項目はそのまま維持されます（指定した項目に一括でイージング適用）</p>
+
+        <div class="ed-ev-beat-row">
+          <label class="ed-ev-mini">
+            <span>開始拍</span>
+            <input id="ed-ev-start-beat" type="number" min="0" step="0.25" value="0" />
+          </label>
+          <label class="ed-ev-mini">
+            <span>終了拍</span>
+            <input id="ed-ev-end-beat" type="number" min="0" step="0.25" value="4" />
+          </label>
+          <button id="ed-ev-use-cur" class="ed-btn ed-btn-ghost" type="button" title="現在位置をセット">現在拍</button>
+        </div>
+
+        <div id="ed-ev-fields" class="ed-ev-val-grid">
+          <label class="ed-ev-mini"><span>X (-100〜100)</span><input id="ed-ev-x" type="number" step="5" placeholder="そのまま" /></label>
+          <label class="ed-ev-mini"><span>Y (-100〜100)</span><input id="ed-ev-y" type="number" step="5" placeholder="そのまま" /></label>
+          <label class="ed-ev-mini"><span>角度 (deg)</span><input id="ed-ev-rot" type="number" step="5" placeholder="そのまま" /></label>
+          <label class="ed-ev-mini"><span>透明度 (0〜1)</span><input id="ed-ev-alpha" type="number" min="0" max="1" step="0.1" placeholder="そのまま" /></label>
+        </div>
+
+        <div class="ed-ev-ease-row">
+          <label class="ed-ev-mini">
+            <span>イージング種類</span>
+            <select id="ed-ev-ease-type">
+              <option value="linear">Linear</option>
+              <option value="sine">Sine</option>
+              <option value="quad">Quad</option>
+              <option value="cubic">Cubic</option>
+              <option value="quart">Quart</option>
+              <option value="quint">Quint</option>
+              <option value="expo">Expo</option>
+              <option value="circ">Circ</option>
+              <option value="back">Back</option>
+              <option value="elastic">Elastic</option>
+              <option value="bounce">Bounce</option>
+            </select>
+          </label>
+          <label class="ed-ev-mini">
+            <span>In / Out</span>
+            <select id="ed-ev-ease-dir" disabled>
+              <option value="in">In</option>
+              <option value="out">Out</option>
+              <option value="inOut" selected>InOut</option>
+            </select>
+          </label>
+        </div>
+
+        <div class="ed-sel-actions">
+          <button id="ed-ev-save" class="ed-btn ed-btn-primary" type="button">イベント追加</button>
+          <button id="ed-ev-cancel" class="ed-btn ed-btn-ghost" type="button">新規</button>
+        </div>
+      </section>
+
+      <section class="ed-card ed-ev-list-card">
+        <p class="ed-card-title">登録済みイベント</p>
+        <div id="ed-ev-list" class="ed-ev-list"></div>
+      </section>
+    </aside>
   </main>
 
   <script type="module" src="./js/editor.js"></script>

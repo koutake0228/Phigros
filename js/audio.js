@@ -193,12 +193,14 @@ export class AudioEngine {
 
     const bytes = bytesOrBuffer instanceof ArrayBuffer
       ? new Uint8Array(bytesOrBuffer.slice(0))
-      : new Uint8Array(
-          bytesOrBuffer.buffer.slice(
-            bytesOrBuffer.byteOffset,
-            bytesOrBuffer.byteOffset + bytesOrBuffer.byteLength
+      : ArrayBuffer.isView(bytesOrBuffer)
+        ? new Uint8Array(
+            bytesOrBuffer.buffer.slice(
+              bytesOrBuffer.byteOffset,
+              bytesOrBuffer.byteOffset + bytesOrBuffer.byteLength
+            )
           )
-        );
+        : new Uint8Array(bytesOrBuffer);
 
     const ctx = this.ensureContext();
     if (ctx) {
@@ -334,14 +336,37 @@ export class AudioEngine {
     if (this.htmlAudio) {
       this.htmlAudio.playbackRate = rate;
       if (timeSec < 0) {
-        this.htmlAudio.currentTime = 0;
+        // Synchronously prime HTMLAudio inside user gesture for Android Chrome / Brave
+        try {
+          this.htmlAudio.muted = true;
+          const p = this.htmlAudio.play();
+          if (p && typeof p.then === 'function') {
+            p.then(() => {
+              if (!this.isPlaying || this.getCurrentTime() < 0) {
+                this.htmlAudio.pause();
+                this.htmlAudio.currentTime = 0;
+              }
+              this.htmlAudio.muted = false;
+            }).catch(() => {
+              this.htmlAudio.muted = false;
+            });
+          } else {
+            this.htmlAudio.pause();
+            this.htmlAudio.currentTime = 0;
+            this.htmlAudio.muted = false;
+          }
+        } catch {
+          this.htmlAudio.muted = false;
+        }
         const delayMs = Math.max(0, (-timeSec / rate) * 1000);
         this.leadInTimer = setTimeout(() => {
           if (!this.isPlaying || this.isPaused || !this.htmlAudio) return;
+          this.htmlAudio.muted = false;
           this.htmlAudio.currentTime = 0;
           this.htmlAudio.play().catch(() => {});
         }, delayMs);
       } else {
+        this.htmlAudio.muted = false;
         this.htmlAudio.currentTime = Math.min(timeSec, this.getDuration() || timeSec);
         this.htmlAudio.play().catch(() => {});
       }
