@@ -1,3 +1,4 @@
+import { easings, evaluateNoteEffects } from './chart.js';
 import { BASE_NOTE_SPEED, COLORS, DEFAULT_NOTE_SPEED, LEAD_IN_SEC, NOTE_SPEED_DIVISOR } from './constants.js';
 
 export class Renderer {
@@ -180,61 +181,107 @@ export class Renderer {
         ctx.restore();
       }
 
-      // Draw Notes belonging to this line
-      ctx.save();
-      ctx.globalAlpha = introAlpha;
-      const states = judgeState.noteStates[lineIdx] || [];
-      for (let i = 0; i < states.length; i++) {
-        const st = states[i];
-        if (st.status === 'judged') continue;
+      // Draw Notes belonging to this line (Note-Only Effects apply here, never to the judge line)
+      const nfx = evaluateNoteEffects(line, chartTime);
+      const blinkAlpha =
+        nfx.blinkFreq > 0
+          ? 0.12 + 0.88 * (0.5 + 0.5 * Math.sin(chartTime * nfx.blinkFreq * Math.PI * 2))
+          : 1;
+      const finalNoteAlpha = introAlpha * nfx.noteAlpha * blinkAlpha;
 
-        const note = st.note;
-        const dir = note.above ? -1 : 1; // above: approaches from -Y (top), false: from +Y (bottom)
-        const nx = note.positionX * pf.w;
+      if (finalNoteAlpha > 0.01) {
+        const approachDist = pf.h * 1.15;
+        ctx.save();
+        ctx.globalAlpha = finalNoteAlpha;
+        const states = judgeState.noteStates[lineIdx] || [];
+        for (let i = 0; i < states.length; i++) {
+          const st = states[i];
+          if (st.status === 'judged') continue;
 
-        if (note.type === 'hold') {
-          const headDist = (note.hitFloorPos - ls.floorPos) * note.speed * speedPx;
-          const tailDist = (note.endFloorPos - ls.floorPos) * note.speed * speedPx;
-          const clippedHead = st.status === 'holding' ? 0 : headDist;
-          if (tailDist < -40 && clippedHead < -40) continue;
-          if (clippedHead > maxVisibleDist) continue;
+          const note = st.note;
+          const dir = note.above ? -1 : 1; // above: approaches from -Y (top), false: from +Y (bottom)
+          let nx = note.positionX * pf.w;
 
-          const yHead = dir * Math.max(0, clippedHead);
-          const yTail = dir * Math.max(0, tailDist);
-          const topY = Math.min(yHead, yTail);
-          const bodyH = Math.abs(yTail - yHead);
+          const applyNoteEasing = (rawDist) => {
+            if (!note.easing || rawDist < 0 || rawDist > approachDist) {
+              return { dist: rawDist, xPx: note.positionX * pf.w };
+            }
+            const progress = 1 - rawDist / approachDist;
+            const k = (easings[note.easing.easing] || easings.linear)(progress);
+            const xPx =
+              note.easing.startX !== null
+                ? (note.easing.startX + (note.positionX - note.easing.startX) * k) * pf.w
+                : note.positionX * pf.w;
+            const dist = note.easing.mode === 'all' ? (1 - k) * approachDist : rawDist;
+            return { dist, xPx };
+          };
 
-          if (bodyH > 0.5) {
-            const bw = noteW * 0.86;
-            const bx = nx - bw * 0.5;
-            const bodyGrad = ctx.createLinearGradient(bx, 0, bx + bw, 0);
-            bodyGrad.addColorStop(0, 'rgba(92, 224, 255, 0.72)');
-            bodyGrad.addColorStop(0.2, 'rgba(66, 212, 255, 0.42)');
-            bodyGrad.addColorStop(0.8, 'rgba(66, 212, 255, 0.42)');
-            bodyGrad.addColorStop(1, 'rgba(92, 224, 255, 0.72)');
-            ctx.fillStyle = bodyGrad;
-            ctx.fillRect(bx, topY, bw, bodyH);
+          const computeFxOffset = (nyVal) => {
+            let dx = 0;
+            let dy = 0;
+            if (nfx.shakeAmp > 0) {
+              dx += Math.sin(chartTime * 55 + i * 2.1) * nfx.shakeAmp;
+              dy += Math.cos(chartTime * 47 + i * 1.7) * nfx.shakeAmp * 0.35;
+            }
+            if (nfx.waveAmp > 0) {
+              const atten = Math.min(1, Math.abs(nyVal) / (pf.h * 0.25));
+              dx += Math.sin(Math.abs(nyVal) * 0.03 + chartTime * 8) * nfx.waveAmp * atten;
+            }
+            return { dx, dy };
+          };
 
-            // Crisp Phigros-style side edge rails & chamfered tail cap
-            ctx.fillStyle = 'rgba(205, 246, 255, 0.92)';
-            ctx.fillRect(bx, topY, 2, bodyH);
-            ctx.fillRect(bx + bw - 2, topY, 2, bodyH);
-            this._traceChamferBar(ctx, nx, yTail, bw + 2, 4, 2);
-            ctx.fillStyle = '#9be8ff';
-            ctx.fill();
+          if (note.type === 'hold') {
+            const rawHeadDist = (note.hitFloorPos - ls.floorPos) * note.speed * speedPx;
+            const rawTailDist = (note.endFloorPos - ls.floorPos) * note.speed * speedPx;
+            const clippedRawHead = st.status === 'holding' ? 0 : rawHeadDist;
+            if (rawTailDist < -40 && clippedRawHead < -40) continue;
+            if (clippedRawHead > maxVisibleDist) continue;
+
+            const easedHead = applyNoteEasing(Math.max(0, clippedRawHead));
+            const easedTail = applyNoteEasing(Math.max(0, rawTailDist));
+            nx = st.status === 'holding' ? note.positionX * pf.w : easedHead.xPx;
+
+            const yHead = dir * easedHead.dist;
+            const yTail = dir * easedTail.dist;
+            const fxOff = computeFxOffset(yHead);
+            const topY = Math.min(yHead, yTail) + fxOff.dy;
+            const bodyH = Math.abs(yTail - yHead);
+
+            if (bodyH > 0.5) {
+              const bw = noteW * 0.86;
+              const bx = nx + fxOff.dx - bw * 0.5;
+              const bodyGrad = ctx.createLinearGradient(bx, 0, bx + bw, 0);
+              bodyGrad.addColorStop(0, 'rgba(92, 224, 255, 0.72)');
+              bodyGrad.addColorStop(0.2, 'rgba(66, 212, 255, 0.42)');
+              bodyGrad.addColorStop(0.8, 'rgba(66, 212, 255, 0.42)');
+              bodyGrad.addColorStop(1, 'rgba(92, 224, 255, 0.72)');
+              ctx.fillStyle = bodyGrad;
+              ctx.fillRect(bx, topY, bw, bodyH);
+
+              // Crisp Phigros-style side edge rails & chamfered tail cap
+              ctx.fillStyle = 'rgba(205, 246, 255, 0.92)';
+              ctx.fillRect(bx, topY, 2, bodyH);
+              ctx.fillRect(bx + bw - 2, topY, 2, bodyH);
+              this._traceChamferBar(ctx, nx + fxOff.dx, yTail + fxOff.dy, bw + 2, 4, 2);
+              ctx.fillStyle = '#9be8ff';
+              ctx.fill();
+            }
+
+            if (st.status !== 'holding') {
+              this._drawNoteCap(ctx, nx + fxOff.dx, yHead + fxOff.dy, noteW, noteH, 'hold', note.isMulti);
+            }
+          } else {
+            const rawDist = (note.hitFloorPos - ls.floorPos) * note.speed * speedPx;
+            if (rawDist < -maxVisibleDist * 0.25 || rawDist > maxVisibleDist) continue;
+            const eased = applyNoteEasing(rawDist);
+            nx = eased.xPx;
+            const ny = dir * eased.dist;
+            const fxOff = computeFxOffset(ny);
+            this._drawNoteCap(ctx, nx + fxOff.dx, ny + fxOff.dy, noteW, noteH, note.type, note.isMulti);
           }
-
-          if (st.status !== 'holding') {
-            this._drawNoteCap(ctx, nx, yHead, noteW, noteH, 'hold', note.isMulti);
-          }
-        } else {
-          const dist = (note.hitFloorPos - ls.floorPos) * note.speed * speedPx;
-          if (dist < -maxVisibleDist * 0.25 || dist > maxVisibleDist) continue;
-          const ny = dir * dist;
-          this._drawNoteCap(ctx, nx, ny, noteW, noteH, note.type, note.isMulti);
         }
+        ctx.restore();
       }
-      ctx.restore();
 
       ctx.restore();
     }

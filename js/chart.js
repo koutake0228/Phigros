@@ -219,6 +219,49 @@ export function evaluateLine(line, time) {
   };
 }
 
+export function evaluateNoteEffects(line, time) {
+  const effects = line.noteEffects;
+  if (!effects || effects.length === 0) {
+    return { noteAlpha: 1, shakeAmp: 0, waveAmp: 0, blinkFreq: 0 };
+  }
+
+  let noteAlpha = 1;
+  let shakeAmp = 0;
+  let waveAmp = 0;
+  let blinkFreq = 0;
+
+  for (let i = 0; i < effects.length; i++) {
+    const ev = effects[i];
+    const start = ev.startTime;
+    const end = ev.endTime;
+    const easeFn = easings[ev.easing] || easings.linear;
+
+    if (ev.kind === 'fade') {
+      if (time < start) continue;
+      if (time >= end || end <= start) {
+        noteAlpha = clamp01(ev.intensity);
+      } else {
+        const k = easeFn(clamp01((time - start) / (end - start)));
+        noteAlpha = clamp01(noteAlpha + (ev.intensity - noteAlpha) * k);
+      }
+      continue;
+    }
+
+    if (time < start || time > end) continue;
+    const env = end > start ? easeFn(clamp01((time - start) / (end - start))) : 1;
+
+    if (ev.kind === 'shake') {
+      shakeAmp = Math.max(shakeAmp, ev.intensity * (0.35 + 0.65 * Math.sin(env * Math.PI)));
+    } else if (ev.kind === 'wave') {
+      waveAmp = Math.max(waveAmp, ev.intensity * (0.35 + 0.65 * Math.sin(env * Math.PI)));
+    } else if (ev.kind === 'blink') {
+      blinkFreq = Math.max(blinkFreq, ev.intensity);
+    }
+  }
+
+  return { noteAlpha, shakeAmp, waveAmp, blinkFreq };
+}
+
 export function normalizeChart(rawChart, meta = {}) {
   if (!rawChart || !Array.isArray(rawChart.judgeLines)) {
     throw new Error('譜面に judgeLines 配列がありません。');
@@ -235,6 +278,13 @@ export function normalizeChart(rawChart, meta = {}) {
       rotateEvents: sortByStartTime(rawLine.rotateEvents),
       alphaEvents: sortByStartTime(rawLine.alphaEvents),
       speedEvents: sortByStartTime(rawLine.speedEvents),
+      noteEffects: sortByStartTime(rawLine.noteEffects).map((fx) => ({
+        startTime: Number(fx.startTime || 0),
+        endTime: Math.max(Number(fx.startTime || 0), Number(fx.endTime ?? fx.startTime ?? 0)),
+        kind: ['shake', 'fade', 'blink', 'wave'].includes(fx.kind) ? fx.kind : 'shake',
+        intensity: Number(fx.intensity ?? (fx.kind === 'fade' ? 0 : 8)),
+        easing: fx.easing || 'linear',
+      })),
       floorSegments: [],
       notes: [],
     };
@@ -248,6 +298,15 @@ export function normalizeChart(rawChart, meta = {}) {
       const endTime = time + holdDuration;
       if (endTime > maxNoteEndTime) maxNoteEndTime = endTime;
 
+      let easing = null;
+      if (n.easing && typeof n.easing === 'object' && n.easing.mode && n.easing.mode !== 'none') {
+        easing = {
+          mode: n.easing.mode === 'all' ? 'all' : 'xOnly',
+          easing: n.easing.easing || 'linear',
+          startX: n.easing.startX !== null && n.easing.startX !== undefined ? Number(n.easing.startX) : null,
+        };
+      }
+
       const noteObj = {
         uid: `${lineIndex}_${noteIndex}`,
         lineIndex,
@@ -258,6 +317,7 @@ export function normalizeChart(rawChart, meta = {}) {
         positionX: Number(n.positionX ?? 0),
         above: n.above !== false,
         speed: Math.max(0.05, Math.min(10, Number(n.speed ?? 1.0) || 1.0)),
+        easing,
         hitFloorPos: getFloorPosition(line, time),
         endFloorPos: type === 'hold' ? getFloorPosition(line, endTime) : 0,
         isMulti: false,

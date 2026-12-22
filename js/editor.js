@@ -92,6 +92,31 @@ const el = {
   selFlip: document.getElementById('ed-sel-flip'),
   selDelete: document.getElementById('ed-sel-delete'),
   rightLineTitle: document.getElementById('ed-right-line-title'),
+  rightTabs: document.getElementById('ed-right-tabs'),
+  paneLine: document.getElementById('ed-pane-line'),
+  paneNote: document.getElementById('ed-pane-note'),
+  paneFx: document.getElementById('ed-pane-fx'),
+  selDeselect: document.getElementById('ed-sel-deselect'),
+  selEaseMode: document.getElementById('ed-sel-ease-mode'),
+  selEaseOpts: document.getElementById('ed-sel-ease-opts'),
+  selEaseStartLane: document.getElementById('ed-sel-ease-start-lane'),
+  selEaseType: document.getElementById('ed-sel-ease-type'),
+  selEaseDir: document.getElementById('ed-sel-ease-dir'),
+  bulkEaseMode: document.getElementById('ed-bulk-ease-mode'),
+  bulkEaseType: document.getElementById('ed-bulk-ease-type'),
+  bulkEaseDir: document.getElementById('ed-bulk-ease-dir'),
+  btnBulkEase: document.getElementById('ed-btn-bulk-ease'),
+  fxStartBeat: document.getElementById('ed-fx-start-beat'),
+  fxEndBeat: document.getElementById('ed-fx-end-beat'),
+  fxUseCur: document.getElementById('ed-fx-use-cur'),
+  fxKind: document.getElementById('ed-fx-kind'),
+  fxValLabel: document.getElementById('ed-fx-val-label'),
+  fxIntensity: document.getElementById('ed-fx-intensity'),
+  fxEaseType: document.getElementById('ed-fx-ease-type'),
+  fxEaseDir: document.getElementById('ed-fx-ease-dir'),
+  fxSave: document.getElementById('ed-fx-save'),
+  fxCancel: document.getElementById('ed-fx-cancel'),
+  fxList: document.getElementById('ed-fx-list'),
   evStartBeat: document.getElementById('ed-ev-start-beat'),
   evEndBeat: document.getElementById('ed-ev-end-beat'),
   evUseCur: document.getElementById('ed-ev-use-cur'),
@@ -112,6 +137,7 @@ function createEmptyLine(index, y = DEFAULT_LINE_Y) {
     noteSpeed: DEFAULT_NOTE_SPEED,
     baseY: y,
     events: [],
+    noteEffects: [],
     notes: [],
   };
 }
@@ -135,7 +161,9 @@ const state = {
   },
   lines: [createEmptyLine(0, DEFAULT_LINE_Y)],
   activeLineIndex: 0,
+  rightTab: 'line', // 'line' | 'note' | 'fx'
   editingEvIndex: -1,
+  editingFxIndex: -1,
   nextId: 1,
   selectedIds: new Set(),
   clipboard: [],
@@ -349,17 +377,30 @@ function normalizeLoadedLine(rawLine, idx, migrateCoord = false, migrateSpeed = 
       }))
     : mergeLegacyEvents(rawLine.moveEvents, rawLine.rotateEvents, rawLine.alphaEvents, migrateCoord);
 
+  const noteEffects = Array.isArray(rawLine.noteEffects)
+    ? rawLine.noteEffects.map((fx) => ({
+        startBeat: Number(fx.startBeat) || 0,
+        endBeat: Number(fx.endBeat ?? fx.startBeat ?? 4),
+        kind: ['shake', 'fade', 'blink', 'wave'].includes(fx.kind) ? fx.kind : 'shake',
+        intensity: Number(fx.intensity ?? 8),
+        easeType: fx.easeType || 'linear',
+        easeDir: fx.easeDir || 'inOut',
+      }))
+    : [];
+
   return {
     name: rawLine.name || `Line ${idx + 1}`,
     noteSpeed: migrateSpeed && sp <= 3.5 ? Math.round(sp * 10) : sp,
     baseY: rawLine.baseY ?? DEFAULT_LINE_Y,
     events,
+    noteEffects,
     notes: Array.isArray(rawLine.notes)
       ? rawLine.notes.map((n) => ({
           ...n,
           lane: Math.max(0, Math.min(LANES - 1, Number(n.lane) || 0)),
           above: n.above !== false,
           customSpeed: n.customSpeed != null ? Number(n.customSpeed) : null,
+          easing: n.easing || null,
           id: state.nextId++,
         }))
       : [],
@@ -420,13 +461,33 @@ function updateLineTabsUI() {
   el.btnDelLine.disabled = state.lines.length <= 1;
 }
 
+function syncRightPanelMode() {
+  const hasSelection = getSelectedNotes().length > 0;
+  el.rightTabs.classList.toggle('hidden', hasSelection);
+  el.paneNote.classList.toggle('hidden', !hasSelection);
+  if (hasSelection) {
+    el.paneLine.classList.add('hidden');
+    el.paneFx.classList.add('hidden');
+  } else {
+    el.paneLine.classList.toggle('hidden', state.rightTab !== 'line');
+    el.paneFx.classList.toggle('hidden', state.rightTab !== 'fx');
+  }
+}
+
+function switchRightTab(tab) {
+  state.rightTab = tab === 'fx' ? 'fx' : 'line';
+  for (const b of el.rightTabs.querySelectorAll('.ed-ev-tab')) {
+    b.classList.toggle('active', b.dataset.tab === state.rightTab);
+  }
+  syncRightPanelMode();
+}
+
 function updateSelectionUI() {
   const selected = getSelectedNotes();
+  syncRightPanelMode();
   if (selected.length === 0) {
-    el.selCard.classList.add('hidden');
     return;
   }
-  el.selCard.classList.remove('hidden');
 
   if (selected.length === 1) {
     const n = selected[0];
@@ -444,11 +505,20 @@ function updateSelectionUI() {
     } else {
       el.selLenRow.classList.add('hidden');
     }
+
+    const ne = n.easing;
+    el.selEaseMode.value = ne ? ne.mode : 'none';
+    el.selEaseOpts.classList.toggle('hidden', !ne);
+    el.selEaseStartLane.value = ne && ne.startLane !== null && ne.startLane !== undefined ? String(ne.startLane) : '';
+    el.selEaseType.value = ne ? ne.easeType || 'linear' : 'linear';
+    el.selEaseDir.value = ne ? ne.easeDir || 'inOut' : 'inOut';
+    el.selEaseDir.disabled = el.selEaseType.value === 'linear';
   } else {
     el.selTitle.textContent = `範囲選択中 (${selected.length}個)`;
     el.selSingle.classList.add('hidden');
     el.selMulti.classList.remove('hidden');
     el.bulkSpeed.value = '';
+    el.bulkEaseDir.disabled = el.bulkEaseType.value === 'linear';
   }
 }
 
@@ -481,7 +551,7 @@ function loadEventIntoForm(ev) {
 
 function updateEventsUI() {
   const line = getActiveLine();
-  el.rightLineTitle.textContent = `判定線モーション (${line.name})`;
+  el.rightLineTitle.textContent = `詳細インスペクタ (${line.name})`;
   syncEventFormFields();
 
   const arr = line.events;
@@ -534,6 +604,67 @@ function updateEventsUI() {
     row.appendChild(txt);
     row.appendChild(del);
     el.evList.appendChild(row);
+  });
+}
+
+function syncFxFormFields() {
+  const k = el.fxKind.value;
+  el.fxValLabel.textContent =
+    k === 'fade' ? '目標透明度 (0〜1)' : k === 'blink' ? '点滅速度 (Hz)' : '強さ (px)';
+  el.fxEaseDir.disabled = el.fxEaseType.value === 'linear';
+  el.fxSave.textContent = state.editingFxIndex >= 0 ? '効果更新' : '効果追加';
+}
+
+function updateNoteEffectsUI() {
+  const line = getActiveLine();
+  syncFxFormFields();
+  const arr = line.noteEffects;
+  arr.sort((a, b) => a.startBeat - b.startBeat);
+  el.fxList.innerHTML = '';
+
+  if (arr.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'ed-note-hint';
+    empty.textContent = 'ノーツ効果はありません';
+    el.fxList.appendChild(empty);
+    return;
+  }
+
+  const labelMap = { shake: '揺れ', fade: '透明度', blink: '点滅', wave: '波打ち' };
+  arr.forEach((fx, idx) => {
+    const row = document.createElement('div');
+    row.className = `ed-ev-item${idx === state.editingFxIndex ? ' active' : ''}`;
+    const easeLabel = fx.easeType === 'linear' ? 'Linear' : `${fx.easeType}/${fx.easeDir}`;
+    const txt = document.createElement('span');
+    txt.className = 'ed-ev-item-text';
+    txt.textContent = `${fx.startBeat}-${fx.endBeat}拍 ${labelMap[fx.kind] || fx.kind}(${fx.intensity}) [${easeLabel}]`;
+
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'ed-ev-del';
+    del.textContent = '×';
+    del.addEventListener('click', (e) => {
+      e.stopPropagation();
+      pushHistory();
+      arr.splice(idx, 1);
+      if (state.editingFxIndex === idx) state.editingFxIndex = -1;
+      updateStatusUI();
+    });
+
+    row.addEventListener('click', () => {
+      state.editingFxIndex = idx;
+      el.fxStartBeat.value = String(fx.startBeat);
+      el.fxEndBeat.value = String(fx.endBeat);
+      el.fxKind.value = fx.kind;
+      el.fxIntensity.value = String(fx.intensity);
+      el.fxEaseType.value = fx.easeType || 'linear';
+      el.fxEaseDir.value = fx.easeDir || 'inOut';
+      updateNoteEffectsUI();
+    });
+
+    row.appendChild(txt);
+    row.appendChild(del);
+    el.fxList.appendChild(row);
   });
 }
 
@@ -608,6 +739,7 @@ function updateStatusUI() {
   updateLineTabsUI();
   updateSelectionUI();
   updateEventsUI();
+  updateNoteEffectsUI();
 }
 
 function compileLineEvents(line) {
@@ -701,6 +833,13 @@ function buildExportChart() {
         rotateEvents: compiled.rotateEvents,
         alphaEvents: compiled.alphaEvents,
         speedEvents: [{ startTime: 0, endTime: 9999, value: Number(lineRatio.toFixed(4)) }],
+        noteEffects: (line.noteEffects || []).map((fx) => ({
+          startTime: Number(beatToSec(fx.startBeat).toFixed(4)),
+          endTime: Number(beatToSec(fx.endBeat).toFixed(4)),
+          kind: fx.kind,
+          intensity: Number(fx.intensity),
+          easing: formatEasingName(fx.easeType, fx.easeDir),
+        })),
         notes: line.notes.map((n) => {
           const base = {
             type: n.type,
@@ -713,6 +852,16 @@ function buildExportChart() {
           }
           if (n.customSpeed != null && Number.isFinite(n.customSpeed)) {
             base.speed = Number((n.customSpeed / (line.noteSpeed || DEFAULT_NOTE_SPEED)).toFixed(4));
+          }
+          if (n.easing && n.easing.mode && n.easing.mode !== 'none') {
+            base.easing = {
+              mode: n.easing.mode,
+              easing: formatEasingName(n.easing.easeType, n.easing.easeDir),
+              startX:
+                n.easing.startLane !== null && n.easing.startLane !== undefined
+                  ? Number(laneToPosX(n.easing.startLane).toFixed(4))
+                  : null,
+            };
           }
           return base;
         }),
@@ -825,6 +974,19 @@ function importChartObject(chartObj, metaObj = {}) {
         n.speed != null && Math.abs(Number(n.speed) - 1.0) > 0.001
           ? Math.round(Number(n.speed) * lineSp * 10) / 10
           : null;
+      let easing = null;
+      if (n.easing && n.easing.mode && n.easing.mode !== 'none') {
+        const parsedEase = parseEasingName(n.easing.easing);
+        easing = {
+          mode: n.easing.mode === 'all' ? 'all' : 'xOnly',
+          easeType: parsedEase.easeType,
+          easeDir: parsedEase.easeDir,
+          startLane:
+            n.easing.startX !== null && n.easing.startX !== undefined
+              ? posXToLane(Number(n.easing.startX))
+              : null,
+        };
+      }
       return {
         id: state.nextId++,
         type,
@@ -833,8 +995,17 @@ function importChartObject(chartObj, metaObj = {}) {
         endBeat: type === 'hold' ? beat + durBeats : beat,
         above: n.above !== false,
         customSpeed,
+        easing,
       };
     });
+
+    const noteEffects = (rawLine.noteEffects || []).map((fx) => ({
+      startBeat: Math.round(secToBeat(Number(fx.startTime || 0)) * 100) / 100,
+      endBeat: Math.round(secToBeat(Number(fx.endTime ?? fx.startTime ?? 0)) * 100) / 100,
+      kind: ['shake', 'fade', 'blink', 'wave'].includes(fx.kind) ? fx.kind : 'shake',
+      intensity: Number(fx.intensity ?? 8),
+      ...parseEasingName(fx.easing),
+    }));
 
     return normalizeLoadedLine(
       {
@@ -843,6 +1014,7 @@ function importChartObject(chartObj, metaObj = {}) {
         moveEvents,
         rotateEvents,
         alphaEvents,
+        noteEffects,
         notes,
       },
       idx
@@ -1170,7 +1342,7 @@ canvas.addEventListener('pointerdown', (e) => {
         existingId: tailHold.id,
         keyCode: null,
       };
-      updateSelectionUI();
+      updateSelectionUI(true);
       return;
     }
 
@@ -1197,13 +1369,13 @@ canvas.addEventListener('pointerdown', (e) => {
           moved: false,
         };
       }
-      updateSelectionUI();
+      updateSelectionUI(true);
       return;
     }
 
     if (state.selectedIds.size > 0) {
       state.selectedIds.clear();
-      updateSelectionUI();
+      updateSelectionUI(true);
     }
   }
 });
@@ -1326,7 +1498,7 @@ const onPointerEnd = () => {
           state.selectedIds.add(n.id);
         }
       }
-      updateSelectionUI();
+      updateSelectionUI(true);
     }
   }
 
@@ -1435,6 +1607,55 @@ el.btnDelLine.addEventListener('click', () => {
   state.selectedIds.clear();
   state.editingEvIndex = -1;
   updateStatusUI();
+});
+
+el.rightTabs.addEventListener('click', (e) => {
+  const btn = e.target.closest('.ed-ev-tab');
+  if (!btn) return;
+  switchRightTab(btn.dataset.tab);
+});
+
+// Note-Only Effects handlers
+el.fxKind.addEventListener('change', () => {
+  if (el.fxKind.value === 'fade') el.fxIntensity.value = '0';
+  else if (el.fxKind.value === 'blink') el.fxIntensity.value = '6';
+  else el.fxIntensity.value = '8';
+  syncFxFormFields();
+});
+el.fxEaseType.addEventListener('change', syncFxFormFields);
+el.fxUseCur.addEventListener('click', () => {
+  const cur = Math.round(state.currentBeat * 100) / 100;
+  el.fxStartBeat.value = String(cur);
+  el.fxEndBeat.value = String(cur + 4);
+});
+el.fxSave.addEventListener('click', () => {
+  const line = getActiveLine();
+  const startBeat = Math.max(0, Number(el.fxStartBeat.value) || 0);
+  const endBeat = Math.max(startBeat, Number(el.fxEndBeat.value) || startBeat);
+  const kind = el.fxKind.value || 'shake';
+  let intensity = Number(el.fxIntensity.value);
+  if (!Number.isFinite(intensity)) intensity = kind === 'fade' ? 0 : 8;
+  if (kind === 'fade') intensity = Math.max(0, Math.min(1, intensity));
+  const fx = {
+    startBeat,
+    endBeat,
+    kind,
+    intensity,
+    easeType: el.fxEaseType.value || 'linear',
+    easeDir: el.fxEaseDir.value || 'inOut',
+  };
+  pushHistory();
+  if (state.editingFxIndex >= 0 && state.editingFxIndex < line.noteEffects.length) {
+    line.noteEffects[state.editingFxIndex] = fx;
+  } else {
+    line.noteEffects.push(fx);
+  }
+  state.editingFxIndex = -1;
+  updateStatusUI();
+});
+el.fxCancel.addEventListener('click', () => {
+  state.editingFxIndex = -1;
+  updateNoteEffectsUI();
 });
 
 // Right panel unified event editor handlers
@@ -1616,6 +1837,51 @@ el.selLen.addEventListener('change', () => {
   updateStatusUI();
 });
 
+function saveSingleNoteEasing() {
+  const sel = getSelectedNotes();
+  if (sel.length !== 1) return;
+  pushHistory();
+  const mode = el.selEaseMode.value;
+  if (mode === 'none') {
+    sel[0].easing = null;
+  } else {
+    const rawLane = el.selEaseStartLane.value.trim();
+    sel[0].easing = {
+      mode,
+      easeType: el.selEaseType.value || 'linear',
+      easeDir: el.selEaseDir.value || 'inOut',
+      startLane:
+        rawLane === ''
+          ? null
+          : Math.round(Math.max(0, Math.min(LANES - 1, Number(rawLane) || 0)) * 100) / 100,
+    };
+  }
+  updateStatusUI();
+}
+
+el.selEaseMode.addEventListener('change', saveSingleNoteEasing);
+el.selEaseStartLane.addEventListener('change', saveSingleNoteEasing);
+el.selEaseType.addEventListener('change', saveSingleNoteEasing);
+el.selEaseDir.addEventListener('change', saveSingleNoteEasing);
+
+el.bulkEaseType.addEventListener('change', () => {
+  el.bulkEaseDir.disabled = el.bulkEaseType.value === 'linear';
+});
+
+el.btnBulkEase.addEventListener('click', () => {
+  const sel = getSelectedNotes();
+  if (sel.length === 0) return;
+  pushHistory();
+  const mode = el.bulkEaseMode.value;
+  const easeType = el.bulkEaseType.value || 'linear';
+  const easeDir = el.bulkEaseDir.value || 'inOut';
+  for (const n of sel) {
+    n.easing = mode === 'none' ? null : { mode, easeType, easeDir, startLane: n.easing?.startLane ?? null };
+  }
+  updateStatusUI();
+  showMsg(`${sel.length} 個のノーツにイージングを適用しました。`);
+});
+
 el.btnBulkSpeed.addEventListener('click', () => {
   const sel = getSelectedNotes();
   if (sel.length === 0) return;
@@ -1625,6 +1891,11 @@ el.btnBulkSpeed.addEventListener('click', () => {
   for (const n of sel) n.customSpeed = val;
   updateStatusUI();
   showMsg(`${sel.length} 個のノーツの個別速度を更新しました。`);
+});
+
+el.selDeselect.addEventListener('click', () => {
+  state.selectedIds.clear();
+  updateSelectionUI();
 });
 
 el.selCopy.addEventListener('click', copySelected);
@@ -1804,7 +2075,7 @@ function traceChamferBar(targetCtx, cx, cy, w, h, bevel) {
   targetCtx.closePath();
 }
 
-function drawPhigrosNote(g, type, lane, beat, endBeat, alpha = 1, isSelected = false, customSpeed = null, above = true, isMulti = false) {
+function drawPhigrosNote(g, type, lane, beat, endBeat, alpha = 1, isSelected = false, customSpeed = null, above = true, isMulti = false, hasEase = false) {
   const y = g.playheadY - (beat - state.currentBeat) * state.pxPerBeat;
   const w = Math.max(10, g.laneW - 8);
   const cx = g.left + (lane + 0.5) * g.laneW;
@@ -1885,6 +2156,7 @@ function drawPhigrosNote(g, type, lane, beat, endBeat, alpha = 1, isSelected = f
   const tags = [];
   if (!above) tags.push('裏');
   if (customSpeed != null) tags.push(`v${customSpeed}`);
+  if (hasEase) tags.push('E');
   if (tags.length > 0) {
     ctx.fillStyle = '#ffffff';
     ctx.font = '700 10px "Segoe UI", system-ui, sans-serif';
@@ -2127,7 +2399,8 @@ function renderLoop() {
       state.selectedIds.has(n.id),
       n.customSpeed,
       n.above !== false,
-      isMulti
+      isMulti,
+      Boolean(n.easing && n.easing.mode && n.easing.mode !== 'none')
     );
   }
 

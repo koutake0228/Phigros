@@ -94,59 +94,6 @@
         <p class="ed-note-hint">対応: .phi / .json / 音源(.mp3 .m4a .wav) / 画像(.png .jpg .webp)（D&amp;D対応）</p>
       </section>
 
-      <section id="ed-selection-card" class="ed-card hidden">
-        <p id="ed-sel-title" class="ed-card-title">選択ノーツ編集</p>
-        <div id="ed-sel-single">
-          <div class="ed-field">
-            <label for="ed-sel-type">種類</label>
-            <select id="ed-sel-type">
-              <option value="tap">Tap</option>
-              <option value="drag">Drag</option>
-              <option value="flick">Flick</option>
-              <option value="hold">Hold</option>
-            </select>
-          </div>
-          <div class="ed-field">
-            <label for="ed-sel-above">落下方向</label>
-            <select id="ed-sel-above">
-              <option value="true">表 (上から)</option>
-              <option value="false">裏 (下から)</option>
-            </select>
-          </div>
-          <div class="ed-field">
-            <label for="ed-sel-speed">個別速度</label>
-            <input id="ed-sel-speed" type="number" min="1" max="100" step="0.5" placeholder="判定線と同じ" />
-          </div>
-          <div class="ed-field">
-            <label for="ed-sel-lane">レーン (0〜5)</label>
-            <input id="ed-sel-lane" type="number" min="0" max="5" step="0.25" />
-          </div>
-          <div class="ed-field">
-            <label for="ed-sel-beat">拍位置</label>
-            <input id="ed-sel-beat" type="number" min="0" step="0.05" />
-          </div>
-          <div id="ed-sel-len-row" class="ed-field hidden">
-            <label for="ed-sel-len">Hold長さ (拍)</label>
-            <input id="ed-sel-len" type="number" min="0.05" step="0.05" />
-          </div>
-        </div>
-        <div id="ed-sel-multi" class="hidden">
-          <div class="ed-field">
-            <label for="ed-bulk-speed">一括個別速度</label>
-            <div class="ed-range-pair">
-              <input id="ed-bulk-speed" class="ed-num-sm" type="number" min="1" max="100" step="0.5" placeholder="標準" />
-              <button id="ed-btn-bulk-speed" class="ed-btn ed-btn-secondary" type="button">適用</button>
-            </div>
-          </div>
-        </div>
-        <div class="ed-sel-actions">
-          <button id="ed-sel-copy" class="ed-btn ed-btn-ghost" type="button">コピー</button>
-          <button id="ed-sel-paste" class="ed-btn ed-btn-ghost" type="button">貼付</button>
-          <button id="ed-sel-flip" class="ed-btn ed-btn-ghost" type="button">左右反転</button>
-          <button id="ed-sel-delete" class="ed-btn ed-btn-danger" type="button">削除</button>
-        </div>
-      </section>
-
       <section class="ed-card">
         <p class="ed-card-title">楽曲・選択中の判定線設定</p>
         <div class="ed-field">
@@ -228,70 +175,286 @@
 
     <aside class="ed-right-panel">
       <section class="ed-card">
-        <p id="ed-right-line-title" class="ed-card-title">判定線モーション (Line 1)</p>
+        <p id="ed-right-line-title" class="ed-card-title">詳細インスペクタ (Line 1)</p>
         <canvas id="ed-line-preview" width="260" height="146"></canvas>
-        <p class="ed-note-hint">中心(0, 0) / X: -100左〜+100右 / Y: -100下〜+100上 / 角度: 度</p>
-      </section>
-
-      <section class="ed-card">
-        <p class="ed-note-hint">空欄の項目はそのまま維持されます（指定した項目に一括でイージング適用）</p>
-
-        <div class="ed-ev-beat-row">
-          <label class="ed-ev-mini">
-            <span>開始拍</span>
-            <input id="ed-ev-start-beat" type="number" min="0" step="0.25" value="0" />
-          </label>
-          <label class="ed-ev-mini">
-            <span>終了拍</span>
-            <input id="ed-ev-end-beat" type="number" min="0" step="0.25" value="4" />
-          </label>
-          <button id="ed-ev-use-cur" class="ed-btn ed-btn-ghost" type="button" title="現在位置をセット">現在拍</button>
-        </div>
-
-        <div id="ed-ev-fields" class="ed-ev-val-grid">
-          <label class="ed-ev-mini"><span>X (-100〜100)</span><input id="ed-ev-x" type="number" step="5" placeholder="そのまま" /></label>
-          <label class="ed-ev-mini"><span>Y (-100〜100)</span><input id="ed-ev-y" type="number" step="5" placeholder="そのまま" /></label>
-          <label class="ed-ev-mini"><span>角度 (deg)</span><input id="ed-ev-rot" type="number" step="5" placeholder="そのまま" /></label>
-          <label class="ed-ev-mini"><span>透明度 (0〜1)</span><input id="ed-ev-alpha" type="number" min="0" max="1" step="0.1" placeholder="そのまま" /></label>
-        </div>
-
-        <div class="ed-ev-ease-row">
-          <label class="ed-ev-mini">
-            <span>イージング種類</span>
-            <select id="ed-ev-ease-type">
-              <option value="linear">Linear</option>
-              <option value="sine">Sine</option>
-              <option value="quad">Quad</option>
-              <option value="cubic">Cubic</option>
-              <option value="quart">Quart</option>
-              <option value="quint">Quint</option>
-              <option value="expo">Expo</option>
-              <option value="circ">Circ</option>
-              <option value="back">Back</option>
-              <option value="elastic">Elastic</option>
-              <option value="bounce">Bounce</option>
-            </select>
-          </label>
-          <label class="ed-ev-mini">
-            <span>In / Out</span>
-            <select id="ed-ev-ease-dir" disabled>
-              <option value="in">In</option>
-              <option value="out">Out</option>
-              <option value="inOut" selected>InOut</option>
-            </select>
-          </label>
-        </div>
-
-        <div class="ed-sel-actions">
-          <button id="ed-ev-save" class="ed-btn ed-btn-primary" type="button">イベント追加</button>
-          <button id="ed-ev-cancel" class="ed-btn ed-btn-ghost" type="button">新規</button>
+        <div class="ed-ev-tabs" id="ed-right-tabs">
+          <button type="button" class="ed-ev-tab active" data-tab="line">判定線</button>
+          <button type="button" class="ed-ev-tab" data-tab="fx">ノーツ効果</button>
         </div>
       </section>
 
-      <section class="ed-card ed-ev-list-card">
-        <p class="ed-card-title">登録済みイベント</p>
-        <div id="ed-ev-list" class="ed-ev-list"></div>
-      </section>
+      <!-- Tab 1: Judge Line Motion -->
+      <div id="ed-pane-line" class="ed-right-pane">
+        <section class="ed-card">
+          <p class="ed-note-hint">中心(0,0) / ±100 / 空欄は維持（指定項目に一括イージング）</p>
+
+          <div class="ed-ev-beat-row">
+            <label class="ed-ev-mini">
+              <span>開始拍</span>
+              <input id="ed-ev-start-beat" type="number" min="0" step="0.25" value="0" />
+            </label>
+            <label class="ed-ev-mini">
+              <span>終了拍</span>
+              <input id="ed-ev-end-beat" type="number" min="0" step="0.25" value="4" />
+            </label>
+            <button id="ed-ev-use-cur" class="ed-btn ed-btn-ghost" type="button" title="現在位置をセット">現在拍</button>
+          </div>
+
+          <div id="ed-ev-fields" class="ed-ev-val-grid">
+            <label class="ed-ev-mini"><span>X (-100〜100)</span><input id="ed-ev-x" type="number" step="5" placeholder="そのまま" /></label>
+            <label class="ed-ev-mini"><span>Y (-100〜100)</span><input id="ed-ev-y" type="number" step="5" placeholder="そのまま" /></label>
+            <label class="ed-ev-mini"><span>角度 (deg)</span><input id="ed-ev-rot" type="number" step="5" placeholder="そのまま" /></label>
+            <label class="ed-ev-mini"><span>透明度 (0〜1)</span><input id="ed-ev-alpha" type="number" min="0" max="1" step="0.1" placeholder="そのまま" /></label>
+          </div>
+
+          <div class="ed-ev-ease-row">
+            <label class="ed-ev-mini">
+              <span>イージング種類</span>
+              <select id="ed-ev-ease-type">
+                <option value="linear">Linear</option>
+                <option value="sine">Sine</option>
+                <option value="quad">Quad</option>
+                <option value="cubic">Cubic</option>
+                <option value="quart">Quart</option>
+                <option value="quint">Quint</option>
+                <option value="expo">Expo</option>
+                <option value="circ">Circ</option>
+                <option value="back">Back</option>
+                <option value="elastic">Elastic</option>
+                <option value="bounce">Bounce</option>
+              </select>
+            </label>
+            <label class="ed-ev-mini">
+              <span>In / Out</span>
+              <select id="ed-ev-ease-dir" disabled>
+                <option value="in">In</option>
+                <option value="out">Out</option>
+                <option value="inOut" selected>InOut</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="ed-sel-actions">
+            <button id="ed-ev-save" class="ed-btn ed-btn-primary" type="button">イベント追加</button>
+            <button id="ed-ev-cancel" class="ed-btn ed-btn-ghost" type="button">新規</button>
+          </div>
+        </section>
+
+        <section class="ed-card ed-ev-list-card">
+          <p class="ed-card-title">登録済みモーション</p>
+          <div id="ed-ev-list" class="ed-ev-list"></div>
+        </section>
+      </div>
+
+      <!-- Tab 2: Selected Note Details & Note Easing (auto-shown when notes selected) -->
+      <div id="ed-pane-note" class="ed-right-pane hidden">
+        <section id="ed-selection-card" class="ed-card">
+          <div class="ed-status-row">
+            <p id="ed-sel-title" class="ed-card-title">選択ノーツ編集</p>
+            <button id="ed-sel-deselect" class="ed-mini-clear" type="button">選択解除</button>
+          </div>
+          <div id="ed-sel-single">
+            <div class="ed-field">
+              <label for="ed-sel-type">種類</label>
+              <select id="ed-sel-type">
+                <option value="tap">Tap</option>
+                <option value="drag">Drag</option>
+                <option value="flick">Flick</option>
+                <option value="hold">Hold</option>
+              </select>
+            </div>
+            <div class="ed-field">
+              <label for="ed-sel-above">落下方向</label>
+              <select id="ed-sel-above">
+                <option value="true">表 (上から)</option>
+                <option value="false">裏 (下から)</option>
+              </select>
+            </div>
+            <div class="ed-field">
+              <label for="ed-sel-speed">個別速度</label>
+              <input id="ed-sel-speed" type="number" min="1" max="100" step="0.5" placeholder="判定線と同じ" />
+            </div>
+            <div class="ed-field">
+              <label for="ed-sel-lane">レーン (0〜5)</label>
+              <input id="ed-sel-lane" type="number" min="0" max="5" step="0.25" />
+            </div>
+            <div class="ed-field">
+              <label for="ed-sel-beat">拍位置</label>
+              <input id="ed-sel-beat" type="number" min="0" step="0.05" />
+            </div>
+            <div id="ed-sel-len-row" class="ed-field hidden">
+              <label for="ed-sel-len">Hold長さ (拍)</label>
+              <input id="ed-sel-len" type="number" min="0.05" step="0.05" />
+            </div>
+
+            <div class="ed-subdivider">ノーツイージング</div>
+            <div class="ed-field">
+              <label for="ed-sel-ease-mode">適用範囲</label>
+              <select id="ed-sel-ease-mode">
+                <option value="none">なし</option>
+                <option value="xOnly">横だけ (X)</option>
+                <option value="all">全部 (X+落下)</option>
+              </select>
+            </div>
+            <div id="ed-sel-ease-opts" class="ed-ease-sub hidden">
+              <div class="ed-field">
+                <label for="ed-sel-ease-start-lane">開始レーン</label>
+                <input id="ed-sel-ease-start-lane" type="number" min="0" max="5" step="0.25" placeholder="そのまま" />
+              </div>
+              <div class="ed-ev-ease-row">
+                <label class="ed-ev-mini">
+                  <span>種類</span>
+                  <select id="ed-sel-ease-type">
+                    <option value="linear">Linear</option>
+                    <option value="sine">Sine</option>
+                    <option value="quad">Quad</option>
+                    <option value="cubic">Cubic</option>
+                    <option value="quart">Quart</option>
+                    <option value="quint">Quint</option>
+                    <option value="expo">Expo</option>
+                    <option value="circ">Circ</option>
+                    <option value="back">Back</option>
+                    <option value="elastic">Elastic</option>
+                    <option value="bounce">Bounce</option>
+                  </select>
+                </label>
+                <label class="ed-ev-mini">
+                  <span>In / Out</span>
+                  <select id="ed-sel-ease-dir">
+                    <option value="in">In</option>
+                    <option value="out">Out</option>
+                    <option value="inOut" selected>InOut</option>
+                  </select>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div id="ed-sel-multi" class="hidden">
+            <div class="ed-field">
+              <label for="ed-bulk-speed">一括個別速度</label>
+              <div class="ed-range-pair">
+                <input id="ed-bulk-speed" class="ed-num-sm" type="number" min="1" max="100" step="0.5" placeholder="標準" />
+                <button id="ed-btn-bulk-speed" class="ed-btn ed-btn-secondary" type="button">適用</button>
+              </div>
+            </div>
+            <div class="ed-subdivider">一括ノーツイージング</div>
+            <div class="ed-field">
+              <label for="ed-bulk-ease-mode">適用範囲</label>
+              <select id="ed-bulk-ease-mode">
+                <option value="none">なし (解除)</option>
+                <option value="xOnly">横だけ (X)</option>
+                <option value="all">全部 (X+落下)</option>
+              </select>
+            </div>
+            <div class="ed-ev-ease-row">
+              <label class="ed-ev-mini">
+                <span>種類</span>
+                <select id="ed-bulk-ease-type">
+                  <option value="linear">Linear</option>
+                  <option value="sine">Sine</option>
+                  <option value="quad">Quad</option>
+                  <option value="cubic">Cubic</option>
+                  <option value="quart">Quart</option>
+                  <option value="quint">Quint</option>
+                  <option value="expo">Expo</option>
+                  <option value="circ">Circ</option>
+                  <option value="back">Back</option>
+                  <option value="elastic">Elastic</option>
+                  <option value="bounce">Bounce</option>
+                </select>
+              </label>
+              <label class="ed-ev-mini">
+                <span>In / Out</span>
+                <select id="ed-bulk-ease-dir">
+                  <option value="in">In</option>
+                  <option value="out">Out</option>
+                  <option value="inOut" selected>InOut</option>
+                </select>
+              </label>
+            </div>
+            <button id="ed-btn-bulk-ease" class="ed-btn ed-btn-secondary" type="button">選択ノーツにイージング適用</button>
+          </div>
+
+          <div class="ed-sel-actions">
+            <button id="ed-sel-copy" class="ed-btn ed-btn-ghost" type="button">コピー</button>
+            <button id="ed-sel-paste" class="ed-btn ed-btn-ghost" type="button">貼付</button>
+            <button id="ed-sel-flip" class="ed-btn ed-btn-ghost" type="button">左右反転</button>
+            <button id="ed-sel-delete" class="ed-btn ed-btn-danger" type="button">削除</button>
+          </div>
+        </section>
+      </div>
+
+      <!-- Tab 3: Per-Line Note-Only Effects -->
+      <div id="ed-pane-fx" class="ed-right-pane hidden">
+        <section class="ed-card">
+          <p class="ed-note-hint">判定線には影響せず、この判定線のノーツだけに効果を与えます</p>
+          <div class="ed-ev-beat-row">
+            <label class="ed-ev-mini">
+              <span>開始拍</span>
+              <input id="ed-fx-start-beat" type="number" min="0" step="0.25" value="0" />
+            </label>
+            <label class="ed-ev-mini">
+              <span>終了拍</span>
+              <input id="ed-fx-end-beat" type="number" min="0" step="0.25" value="4" />
+            </label>
+            <button id="ed-fx-use-cur" class="ed-btn ed-btn-ghost" type="button">現在拍</button>
+          </div>
+
+          <div class="ed-ev-val-grid">
+            <label class="ed-ev-mini">
+              <span>効果種類</span>
+              <select id="ed-fx-kind">
+                <option value="shake">揺れ (Shake)</option>
+                <option value="fade">消える/透明度 (Fade)</option>
+                <option value="blink">点滅 (Blink)</option>
+                <option value="wave">波打ち (Wave)</option>
+              </select>
+            </label>
+            <label class="ed-ev-mini">
+              <span id="ed-fx-val-label">揺れ幅 (px)</span>
+              <input id="ed-fx-intensity" type="number" step="0.5" value="8" />
+            </label>
+          </div>
+
+          <div class="ed-ev-ease-row">
+            <label class="ed-ev-mini">
+              <span>イージング種類</span>
+              <select id="ed-fx-ease-type">
+                <option value="linear">Linear</option>
+                <option value="sine">Sine</option>
+                <option value="quad">Quad</option>
+                <option value="cubic">Cubic</option>
+                <option value="quart">Quart</option>
+                <option value="quint">Quint</option>
+                <option value="expo">Expo</option>
+                <option value="circ">Circ</option>
+                <option value="back">Back</option>
+                <option value="elastic">Elastic</option>
+                <option value="bounce">Bounce</option>
+              </select>
+            </label>
+            <label class="ed-ev-mini">
+              <span>In / Out</span>
+              <select id="ed-fx-ease-dir" disabled>
+                <option value="in">In</option>
+                <option value="out">Out</option>
+                <option value="inOut" selected>InOut</option>
+              </select>
+            </label>
+          </div>
+
+          <div class="ed-sel-actions">
+            <button id="ed-fx-save" class="ed-btn ed-btn-primary" type="button">効果追加</button>
+            <button id="ed-fx-cancel" class="ed-btn ed-btn-ghost" type="button">新規</button>
+          </div>
+        </section>
+
+        <section class="ed-card ed-ev-list-card">
+          <p class="ed-card-title">登録済みノーツ効果</p>
+          <div id="ed-fx-list" class="ed-ev-list"></div>
+        </section>
+      </div>
     </aside>
   </main>
 
